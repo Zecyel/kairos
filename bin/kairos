@@ -1,0 +1,13 @@
+#!/bin/sh
+# Kairos CLI launcher. Resolves symlinks so /usr/local/bin/kairos works.
+set -e
+SELF="$0"
+while [ -L "$SELF" ]; do
+  TARGET="$(readlink "$SELF")"
+  case "$TARGET" in
+    /*) SELF="$TARGET" ;;
+    *) SELF="$(dirname "$SELF")/$TARGET" ;;
+  esac
+done
+DIR="$(cd "$(dirname "$SELF")" && pwd)"
+exec node "$DIR/../src/cli.ts" "$@"

@@ -1,0 +1,66 @@
+# Kairos
+
+一个自演化的个人 agent。像人一样长期驻留、记住事情、和你磨合，能自己造工具、改工作方式。
+
+不是聊天机器人，不是工具集，不是多角色团队。**是一个人。**
+
+---
+
+## 它长什么样
+
+```
+界面（移动端优先的 Web）
+  ↓
+引擎 kairos（本仓库）：记忆、整合、会话
+  ↓
+心核 mind/self/：身份、宪法、语气、焦点
+  ↓
+外脑 mind/：卡片 + 日志 + 索引（文件，非 RAG，git 版本化）
+  ↓
+身体 DSH：工具、子 agent、沙箱、模型接入
+```
+
+- **单一对话线**：你对它只有一段永远连续的对话，没有 session 列表。
+- **单一记忆**：子 agent 只是手；长期记忆只有一套，由主脑写入。
+- **文件式外脑**：目录 + Markdown 卡片 + JSONL 日志。`rg` 能搜到，`git` 能回滚，换机器能整树搬走。
+- **自动代谢**：对话后自动整合成档案，不是每条消息摘要；类型系统边做边定。
+- **自我改造**：改工具 / 改流程 / 改本体，测试通过即自动生效，但留回滚点。
+
+## 快速开始
+
+```sh
+# 依赖：Node >= 24（原生跑 .ts，无需构建）
+npm install
+
+./bin/kairos init                 # 初始化实例到 ~/.kairos
+$EDITOR ~/.kairos/vault/secrets.env   # 写 DEEPSEEK_API_KEY
+./bin/kairos doctor               # 自检
+./bin/kairos note "第一句话"       # 记一笔
+./bin/kairos consolidate          # 日志 → 卡片 → 纪要 → git commit
+./bin/kairos context --query "第一句话"   # 看模型会拿到的上下文
+```
+
+安装成全局命令：`ln -s "$PWD/bin/kairos" /usr/local/bin/kairos`
+
+## 目录
+
+| 路径 | 说明 |
+|---|---|
+| `src/` | 记忆内核与引擎（Node 24 直接执行 TypeScript） |
+| `mind-template/` | 新实例的心核种子 |
+| `docs/00-术语与需求.md` | 需求基线（改动留痕） |
+| `docs/01-架构.md` | 五层分离、路线图 |
+| `docs/02-记忆系统.md` | 卡片规范、召回流、整合协议 |
+| `~/.kairos/` | 运行实例（私有，不进本仓库）：mind、vault、workspace、dsh |
+
+## 状态
+
+- [x] **M0** 契约 + 骨架 + 记忆内核（init / note / recall / context / consolidate / index / lint / git）
+- [ ] **M1** DSH 身体接入：单一对话线、记忆注入
+- [ ] **M2** 移动端 Web：流式对话、图片、记忆与简报视图
+- [ ] **M3** 代谢：回合后整合、每日简报、备份、自演化闸门
+- [ ] **M4** 多模态产出、飞书通道（可选）
+
+## 名字
+
+**Kairos**（καιρός）：恰当的时机。一个记得住、会在恰当时候出现的东西。

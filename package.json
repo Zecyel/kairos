@@ -1,0 +1,22 @@
+{
+  "name": "kairos",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kairos — a self-evolving personal agent with a file-native exocortex",
+  "type": "module",
+  "bin": {
+    "kairos": "./bin/kairos"
+  },
+  "scripts": {
+    "kairos": "./bin/kairos",
+    "test": "node --test test/*.test.ts",
+    "doctor": "./bin/kairos doctor",
+    "status": "./bin/kairos status"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "js-yaml": "^4.1.0"
+  }
+}

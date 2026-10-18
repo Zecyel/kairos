@@ -1,0 +1,57 @@
+# Kairos 外脑的类型系统。
+# 类型是数据，不是代码：可以演化。每次改动在 log/migrations/ 留一条 migration note，
+# 然后 kairos index + git commit。
+
+version: 1
+name: Kairos
+
+types:
+  self:
+    dir: self
+    cardinality: one
+    description: 心核。身份、语气、焦点、教训。人格相关，改动要谨慎。
+    template: [身份, 关系, 当前焦点]
+  person:
+    dir: people
+    cardinality: many
+    description: 人。用户、朋友、队友、同事、导师。一个人一张卡。
+    template: [事实, 关系, 最近, 更新记录]
+  project:
+    dir: projects
+    cardinality: many
+    description: 有目标、有终点的项目。目标、状态、决定、待办。
+    template: [目标, 状态, 决定, 待办, 更新记录]
+  area:
+    dir: areas
+    cardinality: many
+    description: 长期职责与领域，没有终点（超算队、求职、投资、健康）。
+    template: [范围, 现状, 想法, 更新记录]
+  entity:
+    dir: entities
+    cardinality: many
+    description: 实体。机器、仓库、账号、模型、地点。一个实体一张卡。
+    template: [事实, 连接方式, 状态, 更新记录]
+  event:
+    dir: events
+    cardinality: many
+    description: 发生过的事。会议、比赛、决定、事故。用时间线，不写流水账。
+    template: [经过, 影响, 关联]
+  note:
+    dir: notes
+    cardinality: many
+    description: 想法、碎片、讨论。可以被 project 引用。
+    template: []
+  tool:
+    dir: tools
+    cardinality: many
+    description: Kairos 自己造的工具。脚本 + 用法。
+    template: [用途, 用法, 来源]
+  workflow:
+    dir: workflows
+    cardinality: many
+    description: 可复用的流程。触发、步骤、验证、结果。
+    template: [触发, 步骤, 验证, 结果]
+
+# 整合器永远不许改的文件（只有 zecyel 能改）。
+protected:
+  - self/constitution.md
