@@ -1,7 +1,8 @@
 // 实例配置。KAIROS_HOME 决定一切；路径全部可改，方便之后搬到专用设备。
 
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import yaml from 'js-yaml'
 import { readText, writeText } from './fsx.ts'
 
@@ -24,6 +25,8 @@ export interface GitConfig {
 export interface KairosConfig {
   name: string
   home: string
+  /** 身体仓（本仓库）路径 */
+  repo: string
   mind: string
   workspace: string
   dshHome: string
@@ -44,6 +47,7 @@ export function defaultConfig(home: string = resolveHome()): KairosConfig {
   return {
     name: 'Kairos',
     home,
+    repo: join(dirname(fileURLToPath(import.meta.url)), '..'),
     mind: join(home, 'mind'),
     workspace: join(home, 'workspace'),
     dshHome: join(home, 'dsh'),

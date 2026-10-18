@@ -41,6 +41,12 @@ $EDITOR ~/.kairos/vault/secrets.env   # 写 DEEPSEEK_API_KEY
 ./bin/kairos note "第一句话"       # 记一笔
 ./bin/kairos consolidate          # 日志 → 卡片 → 纪要 → git commit
 ./bin/kairos context --query "第一句话"   # 看模型会拿到的上下文
+
+# 代谢与自演化
+./bin/kairos tick                 # 到点就跑：日简报 / 周复盘 / 备份
+./bin/kairos eval                 # 对当前的自己跑全套体检
+./bin/kairos evolve -m "改了什么" --restart   # 体检通过 → 提交 → tag → 重启
+./bin/kairos rollback <tag> --yes # 回滚身体
 ```
 
 安装成全局命令：`ln -s "$PWD/bin/kairos" /usr/local/bin/kairos`
@@ -55,6 +61,7 @@ $EDITOR ~/.kairos/vault/secrets.env   # 写 DEEPSEEK_API_KEY
 | `docs/01-架构.md` | 五层分离、路线图 |
 | `docs/02-记忆系统.md` | 卡片规范、召回流、整合协议 |
 | `docs/03-界面.md` | Web 网关、多模态桥、运维 |
+| `docs/04-代谢与自演化.md` | 简报/复盘/备份/定时器、eval/evolve/rollback |
 | `~/.kairos/` | 运行实例（私有，不进本仓库）：mind、vault、workspace、dsh |
 
 ## 状态
@@ -62,7 +69,7 @@ $EDITOR ~/.kairos/vault/secrets.env   # 写 DEEPSEEK_API_KEY
 - [x] **M0** 契约 + 骨架 + 记忆内核（init / note / recall / context / consolidate / index / lint / git）
 - [x] **M1** DSH 身体接入：单一对话线（`thread.json`）、记忆注入、工具留痕、自动整合（CLI 版）
 - [x] **M2** 移动端 Web：对话流、图片上传（视觉预读）、记忆与待办视图 → 见 [界面文档](docs/03-界面.md)
-- [ ] **M3** 代谢：回合后整合、每日简报、备份、自演化闸门
+- [x] **M3** 代谢：日简报、周复盘、备份、每小时 tick、自演化闸门 → 见 [代谢与自演化](docs/04-代谢与自演化.md)
 - [ ] **M4** 多模态产出、飞书通道（可选）
 
 ## 名字

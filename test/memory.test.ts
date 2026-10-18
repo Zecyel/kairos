@@ -171,6 +171,23 @@ test('applyOps dry-run 只计划不写入', () => {
   }
 })
 
+test('applyOps 纠正 create 的 type/id 写法', () => {
+  const home = tempHome()
+  try {
+    const cfg = initInstance(home)
+    const schema = loadSchema(cfg.mind)
+    const outcome = applyOps(
+      cfg,
+      schema,
+      [{ op: 'create', id: 'workflow/kairos-eval', type: '', title: 'eval 流程', body: '步骤' }],
+      { dryRun: true },
+    )
+    assert.deepEqual(outcome.applied, ['create workflow/kairos-eval'])
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test('applyOps 拒绝越界与受保护目标', () => {
   const home = tempHome()
   try {

@@ -37,6 +37,8 @@ import { commitAll, ensureRepo, isRepo, recentCommits, statusPorcelain } from '.
 import { chat, llmReady } from './llm.ts'
 import { loadThread } from './body.ts'
 import { doTurn } from './converse.ts'
+import { backup, generateBrief, listBriefs, tick } from './metabolism.ts'
+import { checkpoint, evolveApply, listCheckpoints, rollback, runEvals } from './evolve.ts'
 import { createInterface } from 'node:readline'
 import { fmtDateTime, nowIso, truncate } from './util.ts'
 
@@ -328,6 +330,91 @@ function cmdThread(): void {
   kv('last', t.lastAt ?? '-')
 }
 
+async function cmdBrief(flags: Record<string, string | boolean>): Promise<void> {
+  const cfg = requireMind()
+  if (!llmReady(cfg)) die('缺少 DEEPSEEK_API_KEY')
+  const weekly = !!flags.weekly || !!flags.review
+  const r = await generateBrief(cfg, {
+    weekly,
+    dryRun: !!flags['dry-run'],
+    since: typeof flags.since === 'string' ? flags.since : undefined,
+  })
+  if (r.skipped) {
+    console.log(c.yellow(`跳过：${r.reason}`))
+    return
+  }
+  console.log(`${c.green('✓')} ${weekly ? '周复盘' : '日简报'}：${r.title}`)
+  console.log(c.dim(`  ${r.summary}`))
+  kv('文件', r.path ?? '-')
+  if (r.committed) kv('提交', r.committed)
+  if (flags['dry-run']) console.log(c.dim('（演练，未写文件）'))
+}
+
+function cmdBackup(flags: Record<string, string | boolean>): void {
+  const cfg = requireMind()
+  const r = backup(cfg, {
+    keep: flags.keep ? Number(flags.keep) : undefined,
+    push: !!flags.push,
+  })
+  console.log(`${c.green('✓')} 备份完成 ${c.dim(r.dir ?? '')}`)
+  kv('文件', `${r.files.length} 个 bundle`)
+  kv('轮转', `清理 ${r.pruned} 个旧包`)
+  if (r.note) kv('远端', r.note)
+}
+
+async function cmdTick(flags: Record<string, string | boolean>): Promise<void> {
+  const cfg = requireMind()
+  const r = await tick(cfg, { force: !!flags.force, dryRun: !!flags['dry-run'] })
+  if (!r.actions.length) console.log(c.dim('没有到期的代谢任务'))
+  for (const a of r.actions) console.log(`${c.green('·')} ${a}`)
+}
+
+function cmdEval(): void {
+  const cfg = requireMind()
+  const r = runEvals(cfg)
+  for (const s of r.steps) {
+    console.log(`${s.ok ? c.green('✓') : c.red('✗')} ${s.name} ${c.dim('— ' + s.detail)}`)
+  }
+  console.log('')
+  console.log(r.ok ? c.green('全部通过') : c.red('未通过'))
+  if (!r.ok) process.exitCode = 1
+}
+
+function cmdEvolve(flags: Record<string, string | boolean>): void {
+  const cfg = requireMind()
+  const r = evolveApply(cfg, {
+    message: typeof flags.message === 'string' ? flags.message : undefined,
+    restart: !!flags.restart,
+  })
+  for (const s of r.evals.steps) {
+    console.log(`${s.ok ? c.green('✓') : c.red('✗')} ${s.name} ${c.dim('— ' + s.detail)}`)
+  }
+  if (!r.promoted) {
+    console.log(c.red(`晋升失败：${r.reason}`))
+    process.exitCode = 1
+    return
+  }
+  console.log(c.green(`✓ 已晋升 ${r.tag}${r.commit ? ` (${r.commit})` : ''}${r.restarted ? '，服务已重启' : ''}`))
+}
+
+function cmdRollback(flags: Record<string, string | boolean>, pos: string[]): void {
+  const cfg = requireMind()
+  const ref = pos[0]
+  if (!ref) {
+    die(`用法：kairos rollback <tag> --yes\n最近的可回滚点：\n${listCheckpoints(cfg).map((t) => '  ' + t).join('\n') || '  （无）'}`)
+  }
+  const r = rollback(cfg, ref, { yes: !!flags.yes, restart: !!flags.restart })
+  console.log(r.ok ? c.green(`✓ ${r.detail}${r.restarted ? '，服务已重启' : ''}`) : c.red(`✗ ${r.detail}`))
+  if (!r.ok) process.exitCode = 1
+}
+
+function cmdCheckpoint(flags: Record<string, string | boolean>, pos: string[]): void {
+  const cfg = requireMind()
+  const msg = (typeof flags.message === 'string' ? flags.message : pos.join(' ')) || 'checkpoint'
+  const r = checkpoint(cfg, msg)
+  console.log(`${r.clean ? c.yellow('没有变更，仍然打了标签') : c.green('✓ 已检查点')} ${r.tag}${r.commit ? ` (${r.commit})` : ''}`)
+}
+
 /** 从 stdin 读 JSONL 事件并追加（运行时适配器用）。 */
 async function cmdIngest(): Promise<void> {
   const cfg = requireMind()
@@ -508,7 +595,17 @@ ${bold('记忆')}
 
 ${bold('代谢')}
   consolidate [--dry-run] [--all] [--max-chars N]   日志 → 卡片/纪要/git
+  brief [--weekly] [--dry-run]   日简报 / 周复盘
+  backup [--keep N] [--push]     记忆与身体打 bundle，轮转保留
+  tick [--force] [--dry-run]     到点就跑：简报 / 复盘 / 备份
   commit [-m 说明|"说明"]    提交记忆快照
+
+${bold('自演化')}
+  eval                        对当前的自己跑全套体检
+  evolve [-m 说明] [--restart]  体检通过 → 提交 → 打 evolve tag →（可选）重启
+  rollback <tag> --yes        回滚到某个 tag
+  checkpoint [-m 说明]        手动检查点
+  checkpoints                 列出可回滚点
 
 ${bold('环境')}
   KAIROS_HOME               实例目录（默认 ~/.kairos）
@@ -577,6 +674,33 @@ async function main(): Promise<void> {
       break
     case 'consolidate':
       await cmdConsolidate(flags)
+      break
+    case 'brief':
+      await cmdBrief(flags)
+      break
+    case 'review':
+      await cmdBrief({ ...flags, weekly: true })
+      break
+    case 'backup':
+      cmdBackup(flags)
+      break
+    case 'tick':
+      await cmdTick(flags)
+      break
+    case 'eval':
+      cmdEval()
+      break
+    case 'evolve':
+      cmdEvolve(flags)
+      break
+    case 'rollback':
+      cmdRollback(flags, pos)
+      break
+    case 'checkpoint':
+      cmdCheckpoint(flags, pos)
+      break
+    case 'checkpoints':
+      for (const t of listCheckpoints(requireMind())) console.log(t)
       break
     case 'commit':
       cmdCommit(flags, pos)

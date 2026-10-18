@@ -185,8 +185,16 @@ export function applyOps(
     const kind = str(op.op)
     try {
       if (kind === 'create') {
-        const id = str(op.id)
-        const type = str(op.type)
+        const rawId = str(op.id)
+        let type = str(op.type)
+        let id = rawId
+        // 模型有时把 id 写成 "type/slug"，纠正成 type + slug
+        if (rawId.includes('/')) {
+          const [head, ...rest] = rawId.split('/')
+          const tail = rest.join('/')
+          if (schema.types[head] && (!type || !schema.types[type])) type = head
+          id = tail
+        }
         const title = str(op.title) || id
         const body = truncate(str(op.body), MAX_BODY)
         if (!id || !type) {

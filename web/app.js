@@ -411,6 +411,20 @@ function renderMemory(cards) {
   if (!cards.length) box.appendChild(el('div', 's', '还没有记忆。'))
 }
 
+function renderBriefs(items) {
+  const box = $('#briefs')
+  box.innerHTML = ''
+  if (!items?.length) return
+  box.appendChild(el('h3', '', '来自 Kairos 的简报'))
+  for (const b of items) {
+    const wrap = el('div', 'digest brief')
+    wrap.appendChild(el('div', 'h', b.title))
+    wrap.appendChild(el('div', 'a', `${b.kind === 'review' ? '周复盘' : '日简报'} · ${b.at}`))
+    wrap.appendChild(el('div', 'b', b.summary || ''))
+    box.appendChild(wrap)
+  }
+}
+
 function renderQuestions(items) {
   const box = $('#questions')
   box.innerHTML = ''
@@ -517,6 +531,7 @@ function applyBootstrap(data, { silent } = {}) {
   $('#name').textContent = data.name || 'Kairos'
   $('#thread').textContent = data.thread?.sessionId ? `thread · ${data.thread.turns} 轮` : '新对话线'
   renderMemory(data.cards || [])
+  renderBriefs(data.briefs || [])
   renderQuestions(data.questions || [])
   renderDigests(data.digests || [])
   renderStats(data.stats)

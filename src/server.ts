@@ -21,6 +21,7 @@ import type { KairosConfig } from './config.ts'
 import { loadSchema, scanCards, cardMeta, findCard, searchCards } from './mind.ts'
 import { appendEvent, readEvents } from './log.ts'
 import { consolidate, readCursor } from './consolidate.ts'
+import { listBriefs } from './metabolism.ts'
 import { doTurn, toolSummary } from './converse.ts'
 import { describeImage } from './vision.ts'
 import { loadThread } from './body.ts'
@@ -173,6 +174,7 @@ function bootstrap(): unknown {
       })),
     questions: openQuestions(),
     digests: recentDigests(3),
+    briefs: listBriefs(cfg, 4),
     stats: {
       cards: cards.length,
       events: readEvents(cfg.mind).length,
