@@ -64,6 +64,7 @@ $EDITOR ~/.kairos/vault/secrets.env   # 写 DEEPSEEK_API_KEY
 | `docs/02-记忆系统.md` | 卡片规范、召回流、整合协议 |
 | `docs/03-界面.md` | Web 网关、多模态桥、运维 |
 | `docs/04-代谢与自演化.md` | 简报/复盘/备份/定时器、eval/evolve/rollback |
+| `docs/05-自进化实测.md` | R4 实测：同一任务 5 轮的工具调用与耗时对比 |
 | `~/.kairos/` | 运行实例（私有，不进本仓库）：mind、vault、workspace、dsh |
 
 ## 状态

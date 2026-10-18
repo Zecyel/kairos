@@ -72,7 +72,7 @@ export function defaultConfig(home: string = resolveHome()): KairosConfig {
       model: 'deepseek-flash',
       consolidationModel: 'deepseek-flash',
       reasoningEffort: 'none',
-      maxTokens: 4000,
+      maxTokens: 12000,
       timeoutMs: 180_000,
       maxRetries: 2,
     },

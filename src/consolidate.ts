@@ -2,7 +2,8 @@
 
 import { join } from 'node:path'
 import type { KairosConfig } from './config.ts'
-import { ensureDir, readJson, readText, writeJson, writeText } from './fsx.ts'
+import { readdirSync } from 'node:fs'
+import { ensureDir, exists, readJson, readText, writeJson, writeText } from './fsx.ts'
 import { commitAll } from './git.ts'
 import { chatJson } from './llm.ts'
 import type { ChatMessage } from './llm.ts'
@@ -129,16 +130,43 @@ function systemPrompt(): string {
     '8. 事件里只要出现关于人、项目、决定、约束、计划、机器、账号、偏好的信息，必须至少给出一条 create 或 update。',
     '9. 空 ops 只允许用于纯寒暄/无信息量的对话；此时 digest 仍要写。',
     '10. question 只用于「必须由 zecyel 提供事实或做取舍」的事；自己查得到、或已经决定的实现细节不要问。',
+    '11. 如果同一类任务在「近况」里出现过两次以上、且步骤相似，创建或更新一张 workflow 卡：',
+    '    写清触发条件、可直接抄的命令/脚本、验证方式；不要写抽象口号。这是你长进的唯一方式。',
+    '12. 如果某个 workflow 卡这次被复用并有效，update 它记一笔「复用成功」；失效则写明哪里变了。',
   ].join('\n')
 }
 
-function userPrompt(inventory: string, schema: Schema, events: LogEvent[], range: string): string {
+function recentContext(cfg: KairosConfig, limit = 8): string {
+  // 纪要标题 + 摘要，帮助整合器看到"重复出现的任务类型"
+  const dir = join(cfg.mind, 'log', 'digests')
+  if (!exists(dir)) return '（无）'
+  const files = readdirSync(dir).filter((f) => f.endsWith('.md')).sort().reverse().slice(0, limit)
+  const lines: string[] = []
+  for (const f of files) {
+    const text = readText(join(dir, f)) ?? ''
+    const title = /^#\s+(.*)$/m.exec(text)?.[1]?.trim() ?? f
+    const summary = /\*\*摘要\*\*：\s*(.*)/.exec(text)?.[1]?.trim() ?? ''
+    lines.push(`- ${f.replace(/\.md$/, '')}｜${truncate(title, 60)}｜${truncate(summary, 180)}`)
+  }
+  return lines.join('\n') || '（无）'
+}
+
+function userPrompt(
+  inventory: string,
+  schema: Schema,
+  events: LogEvent[],
+  range: string,
+  recent: string,
+): string {
   return [
     '# 类型系统',
     schemaText(schema),
     '',
     '# 现有卡片（id | 状态 | 更新 | tags | 标题 — 摘要）',
     inventory,
+    '',
+    '# 近况（最近几次整合纪要）',
+    recent,
     '',
     `# 新事件（${range}）`,
     events.map(renderEvent).join('\n'),
@@ -356,9 +384,10 @@ export async function consolidate(
   const last = selected[selected.length - 1] as LogEvent
   const range = `${fmtDateTime(first.ts, cfg.timezone)} → ${fmtDateTime(last.ts, cfg.timezone)}（${selected.length} 条）`
   const inventory = buildInventory(cfg, schema)
+  const recent = recentContext(cfg)
   const messages: ChatMessage[] = [
     { role: 'system', content: systemPrompt() },
-    { role: 'user', content: userPrompt(inventory, schema, selected, range) },
+    { role: 'user', content: userPrompt(inventory, schema, selected, range, recent) },
   ]
 
   let { data, result } = await chatJson<{

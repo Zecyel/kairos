@@ -307,6 +307,7 @@ test('原生图片与附件 prompt 组装', () => {
     { nativeImages: true },
   )
   assert.match(fallback, /视觉预读：一张图/)
+  assert.match(native, /可复用的流程与工具/)
 })
 
 test('context 受预算约束且包含心核', () => {

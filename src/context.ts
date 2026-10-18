@@ -49,6 +49,19 @@ export function buildContext(cfg: KairosConfig, opts: ContextOptions = {}): Cont
   push('当前焦点', selfBody(cfg, schema, 'focus'), 900)
   push('不可违反（宪法）', selfBody(cfg, schema, 'constitution'), 1100)
 
+  const metasAll = scanCards(cfg.mind, schema).map(cardMeta)
+  const reusable = metasAll.filter((m) => (m.type === 'workflow' || m.type === 'tool') && m.status === 'active')
+  if (reusable.length) {
+    push(
+      '可复用的流程与工具（做重复任务前先看）',
+      reusable
+        .slice(0, 12)
+        .map((m) => `- [${m.type}/${m.id}] ${m.title} — ${m.summary}（\`${m.path}\`）`)
+        .join('\n'),
+      1200,
+    )
+  }
+
   if (opts.query) {
     const hits = searchCards(cfg.mind, schema, opts.query, 5)
     if (hits.length) {

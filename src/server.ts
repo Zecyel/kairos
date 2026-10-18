@@ -254,7 +254,13 @@ async function handleTurn(req: IncomingMessage, res: ServerResponse): Promise<vo
   })
   res.socket?.setNoDelay(true)
   const write = (obj: unknown): void => {
-    if (!res.writableEnded) res.write(JSON.stringify(obj) + '\n')
+    // 客户端断开（手机锁屏、切后台、curl 管道关闭）不能让服务端崩掉
+    if (res.writableEnded || res.destroyed) return
+    try {
+      res.write(JSON.stringify(obj) + '\n')
+    } catch {
+      // 忽略：连接已断
+    }
   }
   write({ type: 'start', ts: nowIso() })
 
@@ -283,7 +289,13 @@ async function handleTurn(req: IncomingMessage, res: ServerResponse): Promise<vo
     write({ type: 'error', message: (err as Error).message })
   } finally {
     busy = false
-    res.end()
+    if (!res.destroyed) {
+      try {
+        res.end()
+      } catch {
+        // 忽略
+      }
+    }
   }
 }
 
@@ -416,8 +428,13 @@ function listArtifacts(limit = 60): ArtifactItem[] {
 const server = createServer((req, res) => {
   void handle(req, res).catch((err: unknown) => {
     console.error('[server]', err)
-    if (!res.headersSent) json(res, 500, { error: (err as Error).message })
-    else res.end()
+    if (res.destroyed) return
+    try {
+      if (!res.headersSent) json(res, 500, { error: (err as Error).message })
+      else res.end()
+    } catch {
+      // 忽略：连接已断
+    }
   })
 })
 

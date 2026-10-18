@@ -54,6 +54,7 @@ interface LiveTurn {
   byCallId: Map<string, ToolCall>
   usage?: Record<string, unknown>
   lastStepText: string
+  endReason?: string
 }
 
 export class SdkBody {
@@ -203,6 +204,9 @@ export class SdkBody {
     const type = String(ev.type ?? '')
     if (type === 'turn/end') {
       if (!this.liveDone) this.settleDeadline = Date.now() + 3000
+      const endData = (ev.data ?? {}) as Record<string, unknown>
+      const reason = (endData.reason ?? {}) as Record<string, unknown>
+      live.endReason = String(reason.kind ?? 'completed')
       this.liveDone = true
       this.scheduleSettle(250)
       return
@@ -279,9 +283,17 @@ export class SdkBody {
     this.dbg('finalize textLen', (live.lastStepText || '').length, 'texts', live.texts.length, 'tools', live.tools.length, 'done?', this.liveDone)
     this.live = null
     this.liveDone = false
+    const rawText = live.lastStepText || live.texts[live.texts.length - 1] || ''
+    const truncated = live.endReason === 'max-tokens'
+    const text =
+      (rawText || '') +
+      (truncated ? '\n\n（输出达到单步上限被截断，可以让我分步继续。）' : '') +
+      (!rawText && live.endReason && live.endReason !== 'completed'
+        ? `（这一轮没有产出：${live.endReason}。可以让我分步做，或稍后重试。）`
+        : '')
     live.resolve({
       sessionId: this.sessionId,
-      text: live.lastStepText || live.texts[live.texts.length - 1] || '',
+      text,
       thinking: live.thinking.join('\n'),
       tools: live.tools,
       usage: live.usage,

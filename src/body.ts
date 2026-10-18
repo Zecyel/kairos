@@ -227,6 +227,7 @@ export function composePrompt(
     `zecyel 说：${userText.trim()}`,
     '',
     '（用你自己的身份回应。需要更多细节就自己去看 mind/ 里的文件或运行 kairos recall。）',
+    '（动手前先看「可复用的流程与工具」；同样的活做过第二次，就把流程写成 workflow 卡，别每次重新推导。）',
   ].join('\n')
 }
 
