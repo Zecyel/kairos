@@ -21,6 +21,7 @@ import {
 import type { Card } from './mind.ts'
 import { appendEvent, readEvents } from './log.ts'
 import { dateKey, fmtDateTime, nowIso, truncate } from './util.ts'
+import { addQuestion } from './questions.ts'
 
 export interface MetabolismState {
   lastDailyDay?: string
@@ -219,14 +220,9 @@ export async function generateBrief(
     .map((q) => String(q).trim())
     .filter(Boolean)
     .slice(0, weekly ? 3 : 2)
-  if (newQuestions.length) {
-    const qPath = join(cfg.mind, 'inbox', 'questions.md')
-    const prev =
-      readText(qPath) ?? '# 想问 zecyel 的事\n\n（有需要他拍板的事就追加在最下面；回答后把 `[ ]` 改成 `[x]`。）\n'
-    const added = newQuestions
-      .map((q) => `- [ ] ${today} · ${truncate(q, 400)}`)
-      .join('\n')
-    writeText(qPath, `${prev.trimEnd()}\n${added}\n`)
+  let addedQuestions = 0
+  for (const q of newQuestions) {
+    if (addQuestion(cfg, q, today)) addedQuestions++
   }
 
   // 周复盘顺带更新焦点

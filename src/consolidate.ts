@@ -24,6 +24,7 @@ import type { Card, Schema } from './mind.ts'
 import { digestDir, readEvents } from './log.ts'
 import type { LogEvent } from './log.ts'
 import { containsSecret, dateKey, fmtDateTime, nowIso, oneline, truncate } from './util.ts'
+import { addQuestion } from './questions.ts'
 
 export interface ConsolidateOptions {
   dryRun?: boolean
@@ -127,6 +128,7 @@ function systemPrompt(): string {
     '7. ops 最多 30 条；digest.changed 最多 10 行；question 最多 3 条。',
     '8. 事件里只要出现关于人、项目、决定、约束、计划、机器、账号、偏好的信息，必须至少给出一条 create 或 update。',
     '9. 空 ops 只允许用于纯寒暄/无信息量的对话；此时 digest 仍要写。',
+    '10. question 只用于「必须由 zecyel 提供事实或做取舍」的事；自己查得到、或已经决定的实现细节不要问。',
   ].join('\n')
 }
 
@@ -310,13 +312,13 @@ export function applyOps(
           warnings.push('question 含疑似密钥，跳过')
           continue
         }
-        const p = join(cfg.mind, 'inbox', 'questions.md')
-        if (!opts.dryRun) {
-          ensureDir(join(cfg.mind, 'inbox'))
-          const prev = readText(p) ?? '# 想问 zecyel 的事\n\n（回答后把 [ ] 改成 [x]。）\n'
-          writeText(p, `${prev.trimEnd()}\n- [ ] ${fmtDateTime(today, cfg.timezone).slice(0, 10)} · ${text}\n`)
+        if (opts.dryRun) {
+          applied.push(`question「${oneline(text, 60)}」`)
+        } else if (addQuestion(cfg, text, dateKey(today, cfg.timezone))) {
+          applied.push(`question「${oneline(text, 60)}」`)
+        } else {
+          warnings.push(`重复的问题，跳过：「${oneline(text, 40)}」`)
         }
-        applied.push(`question「${oneline(text, 60)}」`)
         continue
       }
 

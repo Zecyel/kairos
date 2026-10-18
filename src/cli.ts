@@ -38,6 +38,7 @@ import { chat, llmReady } from './llm.ts'
 import { loadThread } from './body.ts'
 import { doTurn } from './converse.ts'
 import { backup, generateBrief, listBriefs, tick } from './metabolism.ts'
+import { readQuestions, tidyQuestions } from './questions.ts'
 import { checkpoint, evolveApply, listCheckpoints, rollback, runEvals } from './evolve.ts'
 import { createInterface } from 'node:readline'
 import { fmtDateTime, nowIso, truncate } from './util.ts'
@@ -321,6 +322,20 @@ async function cmdChat(flags: Record<string, string | boolean>): Promise<void> {
   }
 }
 
+function cmdQuestions(flags: Record<string, string | boolean>): void {
+  const cfg = requireMind()
+  if (flags.tidy) {
+    const r = tidyQuestions(cfg)
+    console.log(`${c.green('✓')} 整理完成：去掉 ${r.removed} 条重复，保留 ${r.open} 条待答 / ${r.done} 条已答`)
+  }
+  const items = readQuestions(cfg)
+  const open = items.filter((q) => !q.done)
+  if (!open.length) console.log(c.dim('没有待答的问题'))
+  for (const q of open) console.log(`- [ ] ${q.day} · ${q.text}`)
+  console.log('')
+  console.log(c.dim(`共 ${open.length} 条待答 / ${items.length - open.length} 条已答`))
+}
+
 function cmdThread(): void {
   const cfg = requireMind()
   const t = loadThread(cfg)
@@ -592,6 +607,7 @@ ${bold('记忆')}
   context [--query Q]       生成给模型的常驻上下文
   index                     重建全部索引
   lint [--json]             体检
+  questions [--tidy]        列出/整理待答问题
 
 ${bold('代谢')}
   consolidate [--dry-run] [--all] [--max-chars N]   日志 → 卡片/纪要/git
@@ -668,6 +684,9 @@ async function main(): Promise<void> {
       break
     case 'lint':
       cmdLint(flags)
+      break
+    case 'questions':
+      cmdQuestions(flags)
       break
     case 'context':
       cmdContext(flags, pos)
