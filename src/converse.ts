@@ -5,12 +5,14 @@ import type { KairosConfig } from './config.ts'
 import { appendEvent } from './log.ts'
 import { buildContext } from './context.ts'
 import { loadThread, saveThread, takeTurn } from './body.ts'
+import type { TurnAttachment } from './body.ts'
 import type { ToolCall } from './body.ts'
 import { truncate } from './util.ts'
 
 export interface TurnHooks {
   onText?: (delta: string) => void
   onTool?: (call: ToolCall) => void
+  attachments?: TurnAttachment[]
   /** 流式回调需要原始增量时设置 */
   stream?: boolean
 }
@@ -52,6 +54,7 @@ export async function doTurn(
   const r = await takeTurn(cfg, userText, {
     contextText: ctx.text,
     thread,
+    attachments: hooks.attachments,
     onText: hooks.stream
       ? (d) => {
           streamed += d

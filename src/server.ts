@@ -24,7 +24,7 @@ import { consolidate, readCursor } from './consolidate.ts'
 import { listBriefs } from './metabolism.ts'
 import { doTurn, toolSummary } from './converse.ts'
 import { describeImage } from './vision.ts'
-import { loadThread } from './body.ts'
+import { loadThread, shutdownBody } from './body.ts'
 import { fmtDateTime, nowIso, truncate } from './util.ts'
 import { ensureDir, readText } from './fsx.ts'
 
@@ -233,18 +233,13 @@ async function handleTurn(req: IncomingMessage, res: ServerResponse): Promise<vo
     return
   }
 
-  const attachmentBlock = attachments
-    .map((a, i) => {
-      const p = String(a.path ?? '')
-      const desc = String(a.description ?? '').trim()
-      return [
-        `[附件 ${i + 1}] ${String(a.name ?? p)}`,
-        `路径：${p}`,
-        desc ? `视觉预读：${desc}` : '（无预读）',
-      ].join('\n')
-    })
-    .join('\n\n')
-  const prompt = [attachmentBlock, text].filter(Boolean).join('\n\n')
+  const turnAttachments = attachments
+    .map((a) => ({
+      path: String(a.path ?? ''),
+      name: String(a.name ?? ''),
+      description: String(a.description ?? '').trim(),
+    }))
+    .filter((a) => a.path)
 
   busy = true
   res.writeHead(200, {
@@ -259,11 +254,18 @@ async function handleTurn(req: IncomingMessage, res: ServerResponse): Promise<vo
   write({ type: 'start', ts: nowIso() })
 
   try {
-    const r = await doTurn(cfg, prompt, {
+    let streamed = 0
+    const r = await doTurn(cfg, text, {
       stream: true,
-      onText: (delta) => write({ type: 'text', delta }),
+      attachments: turnAttachments,
+      onText: (delta) => {
+        streamed += delta.length
+        write({ type: 'text', delta })
+      },
       onTool: (call) => write({ type: 'tool', text: toolSummary(call) }),
     })
+    // SDK 身体不逐段产出文本：整段补发一次
+    if (r.reply && streamed === 0) write({ type: 'text', delta: r.reply })
     write({
       type: 'done',
       ms: r.ms,
@@ -401,5 +403,8 @@ setInterval(() => {
 }, 10 * 60 * 1000)
 
 process.on('SIGTERM', () => {
-  server.close(() => process.exit(0))
+  void shutdownBody().finally(() => server.close(() => process.exit(0)))
+})
+process.on('SIGINT', () => {
+  void shutdownBody().finally(() => server.close(() => process.exit(0)))
 })

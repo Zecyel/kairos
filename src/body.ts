@@ -3,10 +3,12 @@
 // 以后换成常驻 SDK/ACP 进程时，只改这一层。
 
 import { spawn } from 'node:child_process'
-import { dirname, join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { dirname, extname, join } from 'node:path'
 import { readJson, writeJson, ensureDir } from './fsx.ts'
 import type { KairosConfig } from './config.ts'
 import { nowIso } from './util.ts'
+import { SdkBody } from './body-sdk.ts'
 
 export interface ToolCall {
   tool: string
@@ -173,8 +175,44 @@ export function saveThread(cfg: KairosConfig, state: ThreadState): void {
   writeJson(threadPath(cfg), state)
 }
 
-/** 组装注入给身体的上下文：记忆 + 用户这句话。 */
-export function composePrompt(contextText: string, userText: string): string {
+/** 用户随消息发来的附件。path 是绝对路径。 */
+export interface TurnAttachment {
+  path: string
+  name?: string
+  description?: string
+}
+
+const SDK_IMAGE_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+}
+
+export function nativeImageMime(path: string): string | null {
+  return SDK_IMAGE_MIME[extname(path).toLowerCase()] ?? null
+}
+
+/** 组装注入给身体的上下文：记忆 + 附件说明 + 用户这句话。 */
+export function composePrompt(
+  contextText: string,
+  userText: string,
+  attachments: TurnAttachment[] = [],
+  opts: { nativeImages?: boolean } = {},
+): string {
+  const attachLines = attachments
+    .map((a, i) => {
+      const native = opts.nativeImages && nativeImageMime(a.path)
+      if (native) {
+        // 图片已经作为原生图片块附上，不再给路径，避免模型绕道 read_image/bash
+        return `[附图 ${i + 1}] ${a.name ?? 'image'}`
+      }
+      const head = `[附件 ${i + 1}] ${a.name ?? a.path}\n路径：${a.path}`
+      const desc = a.description ? `\n视觉预读：${a.description}` : ''
+      return head + desc
+    })
+    .join('\n\n')
   return [
     '以下是你此刻能想起来的记忆（来自你的外脑 mind/，不是用户说的）：',
     '',
@@ -182,37 +220,90 @@ export function composePrompt(contextText: string, userText: string): string {
     '',
     '---',
     '',
+    attachLines ? `${attachLines}\n\n` : '',
     `zecyel 说：${userText.trim()}`,
     '',
     '（用你自己的身份回应。需要更多细节就自己去看 mind/ 里的文件或运行 kairos recall。）',
   ].join('\n')
 }
 
-/** 跑一个回合：记忆注入 → DSH → 返回回答。 */
+// ---------- 常驻 SDK 身体 ----------
+
+let sdkSingleton: SdkBody | null = null
+
+function sdkBody(cfg: KairosConfig): SdkBody {
+  if (!sdkSingleton) sdkSingleton = new SdkBody(cfg)
+  return sdkSingleton
+}
+
+export async function shutdownBody(): Promise<void> {
+  if (!sdkSingleton) return
+  const b = sdkSingleton
+  sdkSingleton = null
+  await b.stop()
+}
+
+/** 跑一个回合：记忆注入 → 身体（SDK 常驻 / headless）→ 返回回答。 */
 export async function takeTurn(
   cfg: KairosConfig,
   userText: string,
-  opts: { contextText: string; thread: ThreadState; onText?: (d: string) => void },
+  opts: {
+    contextText: string
+    thread: ThreadState
+    attachments?: TurnAttachment[]
+    onText?: (d: string) => void
+    onTool?: (call: ToolCall) => void
+  },
 ): Promise<{ result: HeadlessResult; thread: ThreadState }> {
-  const prompt = composePrompt(opts.contextText, userText)
+  const attachments = opts.attachments ?? []
+  const now = nowIso()
+  const nextThread = (sessionId: string | null): ThreadState => ({
+    sessionId,
+    createdAt: opts.thread.createdAt ?? now,
+    turns: opts.thread.turns + 1,
+    lastAt: now,
+  })
+
+  if (cfg.body === 'sdk') {
+    try {
+      const images = attachments
+        .filter((a) => nativeImageMime(a.path))
+        .slice(0, 6)
+        .map((a) => ({
+          data: readFileSync(a.path).toString('base64'),
+          mimeType: nativeImageMime(a.path) as string,
+        }))
+      const prompt = composePrompt(opts.contextText, userText, attachments, { nativeImages: true })
+      const r = await sdkBody(cfg).prompt({ text: prompt, images })
+      return {
+        result: {
+          sessionId: r.sessionId,
+          text: r.text,
+          thinking: r.thinking,
+          tools: r.tools,
+          ms: r.ms,
+          usage: r.usage,
+          stderr: r.stderr,
+          exitCode: 0,
+        },
+        thread: nextThread(r.sessionId),
+      }
+    } catch (err) {
+      console.error('[body] SDK 失败，回退 headless：', (err as Error).message)
+    }
+  }
+
+  const prompt = composePrompt(opts.contextText, userText, attachments, { nativeImages: false })
   let result = await runHeadless(cfg, {
     prompt,
     sessionId: opts.thread.sessionId,
     onText: opts.onText,
   })
-  // 会话丢失（被删/换机器）时自动开新线
   if (result.exitCode !== 0 && opts.thread.sessionId) {
     result = await runHeadless(cfg, { prompt, sessionId: null, onText: opts.onText })
   }
   if (result.exitCode !== 0 && !result.text) {
     throw new Error(`DSH 执行失败（exit ${result.exitCode}）：${result.stderr.slice(0, 400)}`)
   }
-  const now = nowIso()
-  const thread: ThreadState = {
-    sessionId: result.sessionId ?? opts.thread.sessionId,
-    createdAt: opts.thread.createdAt ?? now,
-    turns: opts.thread.turns + 1,
-    lastAt: now,
-  }
-  return { result, thread }
+  return { result, thread: nextThread(result.sessionId ?? opts.thread.sessionId) }
 }

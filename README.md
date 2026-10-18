@@ -17,7 +17,7 @@
   ↓
 外脑 mind/：卡片 + 日志 + 索引（文件，非 RAG，git 版本化）
   ↓
-身体 DSH：工具、子 agent、沙箱、模型接入
+身体 DSH：常驻 SDK（原生图片、结构化事件）；headless 兜底
 ```
 
 - **单一对话线**：你对它只有一段永远连续的对话，没有 session 列表。
@@ -68,7 +68,8 @@ $EDITOR ~/.kairos/vault/secrets.env   # 写 DEEPSEEK_API_KEY
 
 - [x] **M0** 契约 + 骨架 + 记忆内核（init / note / recall / context / consolidate / index / lint / git）
 - [x] **M1** DSH 身体接入：单一对话线（`thread.json`）、记忆注入、工具留痕、自动整合（CLI 版）
-- [x] **M2** 移动端 Web：对话流、图片上传（视觉预读）、记忆与待办视图 → 见 [界面文档](docs/03-界面.md)
+- [x] **M2** 移动端 Web：对话流、图片上传、记忆与待办视图 → 见 [界面文档](docs/03-界面.md)
+- [x] **M2.1** 身体切到常驻 SDK：原生图片块、回合 1–3s；headless 保留为兜底
 - [x] **M3** 代谢：日简报、周复盘、备份、每小时 tick、自演化闸门 → 见 [代谢与自演化](docs/04-代谢与自演化.md)
 - [ ] **M4** 多模态产出、飞书通道（可选）
 

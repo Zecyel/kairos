@@ -35,7 +35,7 @@ import { consolidate, readCursor } from './consolidate.ts'
 import { lintMind } from './lint.ts'
 import { commitAll, ensureRepo, isRepo, recentCommits, statusPorcelain } from './git.ts'
 import { chat, llmReady } from './llm.ts'
-import { loadThread } from './body.ts'
+import { loadThread, shutdownBody } from './body.ts'
 import { doTurn } from './converse.ts'
 import { backup, generateBrief, listBriefs, tick } from './metabolism.ts'
 import { readQuestions, tidyQuestions } from './questions.ts'
@@ -645,7 +645,8 @@ async function main(): Promise<void> {
     cmdHelp()
     return
   }
-  switch (cmd) {
+  try {
+    switch (cmd) {
     case 'init':
       cmdInit(flags)
       break
@@ -724,10 +725,13 @@ async function main(): Promise<void> {
     case 'commit':
       cmdCommit(flags, pos)
       break
-    default:
-      console.error(`未知命令「${cmd}」`)
-      cmdHelp()
-      process.exitCode = 1
+      default:
+        console.error(`未知命令「${cmd}」`)
+        cmdHelp()
+        process.exitCode = 1
+    }
+  } finally {
+    await shutdownBody()
   }
 }
 

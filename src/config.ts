@@ -7,6 +7,7 @@ import yaml from 'js-yaml'
 import { readText, writeText } from './fsx.ts'
 
 export interface LlmConfig {
+  provider: string
   baseUrl: string
   model: string
   consolidationModel: string
@@ -35,6 +36,8 @@ export interface KairosConfig {
   vault: string
   timezone: string
   contextBudgetChars: number
+  /** 身体适配器：sdk（常驻、原生图片）或 headless（每回合起进程，兜底） */
+  body: 'sdk' | 'headless'
   llm: LlmConfig
   git: GitConfig
 }
@@ -56,7 +59,9 @@ export function defaultConfig(home: string = resolveHome()): KairosConfig {
     vault: join(home, 'vault'),
     timezone: 'Asia/Shanghai',
     contextBudgetChars: 6000,
+    body: 'sdk',
     llm: {
+      provider: 'deepseek-official',
       baseUrl: 'https://api.deepseek.com',
       model: 'deepseek-flash',
       consolidationModel: 'deepseek-flash',
@@ -109,6 +114,7 @@ export function loadConfig(): KairosConfig {
   if (process.env.KAIROS_LLM_MODEL) cfg.llm.model = process.env.KAIROS_LLM_MODEL
   if (process.env.KAIROS_TIMEZONE) cfg.timezone = process.env.KAIROS_TIMEZONE
   if (process.env.KAIROS_CONTEXT_BUDGET) cfg.contextBudgetChars = Number(process.env.KAIROS_CONTEXT_BUDGET)
+  if (process.env.KAIROS_BODY === 'sdk' || process.env.KAIROS_BODY === 'headless') cfg.body = process.env.KAIROS_BODY
   cfg.home = resolve(cfg.home)
   return cfg
 }
