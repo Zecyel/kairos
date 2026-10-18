@@ -1,5 +1,5 @@
 // 清理：DSH 会话目录会随每次 Web 重启增长；保留最近几个，其余删掉。
-// 只动 Kairos 自己 workspace 下的 kairos-*/seq-* 会话，不碰交互实例与本机其他会话。
+// 只动 Kairos 自己 workspace 的会话目录（kairos-*/seq-*/session-*），不碰交互实例与本机其他会话。
 
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -55,7 +55,7 @@ export function pruneSessions(
   if (!existsSync(root)) return { removed: 0, kept: 0, freedBytes: 0, root }
 
   const dirs = readdirSync(root, { withFileTypes: true })
-    .filter((e) => e.isDirectory() && /^(kairos-|seq-)/.test(e.name))
+    .filter((e) => e.isDirectory() && /^(kairos-|seq-|session-)/.test(e.name))
     .map((e) => {
       const full = join(root, e.name)
       let mtime = 0
