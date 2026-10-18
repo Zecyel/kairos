@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#0b0c0f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Kairos">
+  <title>Kairos</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <header id="top">
+      <div id="brand">
+        <span id="dot"></span>
+        <span id="name">Kairos</span>
+      </div>
+      <div id="meta"><span id="thread"></span></div>
+    </header>
+
+    <main id="chat" class="view">
+      <div id="messages"></div>
+      <div id="typing" class="hidden"><span></span><span></span><span></span></div>
+    </main>
+
+    <main id="memory" class="view hidden">
+      <div class="view-head">
+        <input id="search" type="search" placeholder="搜记忆：机器、项目、人…" autocomplete="off">
+      </div>
+      <div id="search-hits" class="hidden"></div>
+      <div id="cards"></div>
+    </main>
+
+    <main id="inbox" class="view hidden">
+      <div id="questions"></div>
+      <div id="digests"></div>
+      <div id="stats"></div>
+    </main>
+
+    <div id="attachments" class="hidden"></div>
+
+    <form id="composer" autocomplete="off">
+      <button type="button" id="attach" aria-label="附件">＋</button>
+      <textarea id="input" rows="1" placeholder="说点什么…" enterkeyhint="send"></textarea>
+      <button type="submit" id="send" aria-label="发送">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 12l16-8-6 8 6 8z" fill="currentColor"/></svg>
+      </button>
+      <input id="file" type="file" accept="image/*,.pdf,.txt,.md,.json,.csv" multiple hidden>
+    </form>
+
+    <nav id="tabs">
+      <button data-view="chat" class="active"><span>对话</span></button>
+      <button data-view="memory"><span>记忆</span><i id="badge-cards" class="badge hidden"></i></button>
+      <button data-view="inbox"><span>待办</span><i id="badge-questions" class="badge hidden"></i></button>
+    </nav>
+  </div>
+
+  <div id="modal" class="hidden">
+    <div id="modal-body">
+      <div id="modal-head"><span id="modal-title"></span><button id="modal-close" aria-label="关闭">×</button></div>
+      <div id="modal-content"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

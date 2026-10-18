@@ -35,8 +35,8 @@ import { consolidate, readCursor } from './consolidate.ts'
 import { lintMind } from './lint.ts'
 import { commitAll, ensureRepo, isRepo, recentCommits, statusPorcelain } from './git.ts'
 import { chat, llmReady } from './llm.ts'
-import { loadThread, saveThread, takeTurn } from './body.ts'
-import type { ToolCall } from './body.ts'
+import { loadThread } from './body.ts'
+import { doTurn } from './converse.ts'
 import { createInterface } from 'node:readline'
 import { fmtDateTime, nowIso, truncate } from './util.ts'
 
@@ -258,49 +258,6 @@ function cmdNote(flags: Record<string, string | boolean>, pos: string[]): void {
   console.log(`${c.green('✓')} 记下了 ${c.dim(fmtDateTime(ev.ts, cfg.timezone))}`)
 }
 
-function logToolCall(cfg: KairosConfig, call: ToolCall): void {
-  const input = call.input
-  const desc =
-    typeof input.command === 'string'
-      ? input.command
-      : typeof input.description === 'string'
-        ? input.description
-        : JSON.stringify(input).slice(0, 300)
-  const result = typeof call.result === 'string' ? call.result.slice(0, 300) : ''
-  appendEvent(cfg, {
-    kind: 'action',
-    tool: call.tool,
-    text: `${call.tool}: ${desc}${result ? ` → ${result}` : ''}`,
-  })
-}
-
-/** 一个对话回合：记忆注入 → 身体执行 → 写日志。 */
-async function doTurn(
-  cfg: KairosConfig,
-  userText: string,
-  opts: { stream?: boolean } = {},
-): Promise<{ reply: string; ms: number; sessionId: string | null; contextChars: number }> {
-  const thread = loadThread(cfg)
-  const ctx = buildContext(cfg, { query: userText })
-  appendEvent(cfg, { kind: 'turn', role: 'user', text: userText, thread: 'main' })
-  let streamed = ''
-  const r = await takeTurn(cfg, userText, {
-    contextText: ctx.text,
-    thread,
-    onText: opts.stream
-      ? (d) => {
-          streamed += d
-          process.stdout.write(d)
-        }
-      : undefined,
-  })
-  saveThread(cfg, r.thread)
-  for (const call of r.result.tools.slice(0, 12)) logToolCall(cfg, call)
-  appendEvent(cfg, { kind: 'turn', role: 'kairos', text: r.result.text, thread: 'main' })
-  const reply = r.result.text || streamed
-  return { reply, ms: r.result.ms, sessionId: r.thread.sessionId, contextChars: ctx.chars }
-}
-
 async function cmdAsk(flags: Record<string, string | boolean>, pos: string[]): Promise<void> {
   const cfg = requireMind()
   const text = pos.join(' ').trim()
@@ -336,7 +293,7 @@ async function cmdChat(flags: Record<string, string | boolean>): Promise<void> {
       }
       if (line === 'exit' || line === 'quit' || line === '退出') break
       try {
-        const r = await doTurn(cfg, line, { stream: false })
+        const r = await doTurn(cfg, line)
         console.log(`${c.bold('Kairos>')} ${r.reply}`)
         console.log(c.dim(`   ${(r.ms / 1000).toFixed(1)}s · 上下文 ${r.contextChars} 字符 · ${r.sessionId ?? '?'}`))
       } catch (err) {

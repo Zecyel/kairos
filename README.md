@@ -54,13 +54,14 @@ $EDITOR ~/.kairos/vault/secrets.env   # 写 DEEPSEEK_API_KEY
 | `docs/00-术语与需求.md` | 需求基线（改动留痕） |
 | `docs/01-架构.md` | 五层分离、路线图 |
 | `docs/02-记忆系统.md` | 卡片规范、召回流、整合协议 |
+| `docs/03-界面.md` | Web 网关、多模态桥、运维 |
 | `~/.kairos/` | 运行实例（私有，不进本仓库）：mind、vault、workspace、dsh |
 
 ## 状态
 
 - [x] **M0** 契约 + 骨架 + 记忆内核（init / note / recall / context / consolidate / index / lint / git）
 - [x] **M1** DSH 身体接入：单一对话线（`thread.json`）、记忆注入、工具留痕、自动整合（CLI 版）
-- [ ] **M2** 移动端 Web：流式对话、图片、记忆与简报视图
+- [x] **M2** 移动端 Web：对话流、图片上传（视觉预读）、记忆与待办视图 → 见 [界面文档](docs/03-界面.md)
 - [ ] **M3** 代谢：回合后整合、每日简报、备份、自演化闸门
 - [ ] **M4** 多模态产出、飞书通道（可选）
 

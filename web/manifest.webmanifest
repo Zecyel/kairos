@@ -1,0 +1,18 @@
+{
+  "name": "Kairos",
+  "short_name": "Kairos",
+  "description": "一个长期驻留、有记忆的个人 agent",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b0c0f",
+  "theme_color": "#0b0c0f",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
