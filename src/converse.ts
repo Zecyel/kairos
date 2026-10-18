@@ -4,6 +4,7 @@
 import type { KairosConfig } from './config.ts'
 import { appendEvent } from './log.ts'
 import { buildContext } from './context.ts'
+import { overDailyBudget } from './usage.ts'
 import { loadThread, saveThread, takeTurn } from './body.ts'
 import type { TurnAttachment } from './body.ts'
 import type { ToolCall } from './body.ts'
@@ -47,7 +48,10 @@ export async function doTurn(
   hooks: TurnHooks = {},
 ): Promise<TurnResult> {
   const thread = loadThread(cfg)
-  const ctx = buildContext(cfg, { query: userText })
+  const budget = overDailyBudget(cfg)
+    ? Math.min(cfg.contextBudgetChars, 3000)
+    : cfg.contextBudgetChars
+  const ctx = buildContext(cfg, { query: userText, budgetChars: budget })
   appendEvent(cfg, { kind: 'turn', role: 'user', text: userText, thread: 'main' })
 
   let streamed = ''
@@ -55,6 +59,7 @@ export async function doTurn(
     contextText: ctx.text,
     thread,
     attachments: hooks.attachments,
+    onTool: hooks.onTool,
     onText: hooks.stream
       ? (d) => {
           streamed += d
@@ -63,10 +68,7 @@ export async function doTurn(
       : undefined,
   })
   saveThread(cfg, r.thread)
-  for (const call of r.result.tools.slice(0, 12)) {
-    logToolCall(cfg, call)
-    hooks.onTool?.(call)
-  }
+  for (const call of r.result.tools.slice(0, 12)) logToolCall(cfg, call)
   appendEvent(cfg, { kind: 'turn', role: 'kairos', text: r.result.text, thread: 'main' })
 
   return {

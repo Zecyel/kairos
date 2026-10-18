@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -30,6 +30,10 @@ import { appendEvent, readEvents, searchEvents } from '../src/log.ts'
 import { applyOps } from '../src/consolidate.ts'
 import { buildContext } from '../src/context.ts'
 import { composePrompt, nativeImageMime } from '../src/body.ts'
+import { isoWeek } from '../src/metabolism.ts'
+import { pruneSessions, workspaceSlug } from '../src/prune.ts'
+import { addQuestion, readQuestions } from '../src/questions.ts'
+import { parseUsage, readUsage, recordUsage, summarize, overDailyBudget } from '../src/usage.ts'
 import { lintMind } from '../src/lint.ts'
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -204,6 +208,86 @@ test('applyOps 拒绝越界与受保护目标', () => {
     const constitution = findCard(cfg.mind, schema, 'constitution')
     assert.ok(constitution)
     assert.ok(!constitution.body.includes('我要改宪法'))
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('用量记账与预算判定', () => {
+  assert.deepEqual(parseUsage({ inputTokens: 10, outputTokens: 5, totalTokens: 15 }), {
+    input: 10,
+    output: 5,
+    total: 15,
+  })
+  assert.deepEqual(parseUsage({ prompt_tokens: 7, completion_tokens: 3 }), { input: 7, output: 3, total: 10 })
+  assert.deepEqual(parseUsage(undefined), { input: 0, output: 0, total: 0 })
+
+  const home = tempHome()
+  try {
+    const cfg = initInstance(home)
+    recordUsage(cfg, { source: 'turn', model: 'deepseek-flash', input: 100, output: 20, total: 120 })
+    recordUsage(cfg, { source: 'consolidate', model: 'deepseek-flash', input: 50, output: 10, total: 60 })
+    const entries = readUsage(cfg, 1)
+    assert.equal(entries.length, 2)
+    const s = summarize(entries)
+    assert.equal(s.total, 180)
+    assert.equal(s.bySource.turn, 120)
+    assert.equal(overDailyBudget(cfg), false)
+    cfg.budget.dailyTokens = 100
+    assert.equal(overDailyBudget(cfg), true)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('ISO 周计算', () => {
+  assert.equal(isoWeek(new Date('2026-10-18T04:00:00Z'), 'Asia/Shanghai'), '2026-W42')
+  assert.equal(isoWeek(new Date('2026-01-01T04:00:00Z'), 'Asia/Shanghai'), '2026-W01')
+  assert.equal(isoWeek(new Date('2025-12-29T04:00:00Z'), 'Asia/Shanghai'), '2026-W01')
+})
+
+test('会话清理只留最近 N 个', () => {
+  const home = tempHome()
+  const dsh = mkdtempSync(join(tmpdir(), 'kairos-dsh-'))
+  const oldDsh = process.env.DSH_HOME
+  process.env.DSH_HOME = dsh
+  try {
+    const cfg = initInstance(home)
+    const root = join(dsh, 'sessions', workspaceSlug(cfg.workspace))
+    mkdirSync(root, { recursive: true })
+    for (const [i, name] of ['kairos-old', 'kairos-mid', 'kairos-new'].entries()) {
+      const d = join(root, name)
+      mkdirSync(d, { recursive: true })
+      writeFileSync(join(d, 'x'), 'x'.repeat(10))
+      const t = new Date(Date.now() - (3 - i) * 60_000)
+      utimesSync(d, t, t)
+    }
+    const r = pruneSessions(cfg, { keep: 1 })
+    assert.equal(r.removed, 2)
+    assert.equal(r.kept, 1)
+    assert.deepEqual(readdirSyncNames(root).sort(), ['kairos-new'])
+  } finally {
+    if (oldDsh === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = oldDsh
+    rmSync(home, { recursive: true, force: true })
+    rmSync(dsh, { recursive: true, force: true })
+  }
+})
+
+function readdirSyncNames(dir: string): string[] {
+  return readdirSync(dir) as string[]
+}
+
+test('问题去重与整理', () => {
+  const home = tempHome()
+  try {
+    const cfg = initInstance(home)
+    const text = '记忆设备什么时候到位？在那之前数据放哪？'
+    assert.equal(addQuestion(cfg, text, '2026-10-18'), true)
+    assert.equal(addQuestion(cfg, text, '2026-10-18'), false)
+    assert.equal(readQuestions(cfg).filter((q) => !q.done).length, 1)
+    assert.equal(addQuestion(cfg, '界面先做 web 还是飞书？', '2026-10-18'), true)
+    assert.equal(readQuestions(cfg).filter((q) => !q.done).length, 2)
   } finally {
     rmSync(home, { recursive: true, force: true })
   }

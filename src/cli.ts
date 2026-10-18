@@ -39,9 +39,11 @@ import { loadThread, shutdownBody } from './body.ts'
 import { doTurn } from './converse.ts'
 import { backup, generateBrief, listBriefs, tick } from './metabolism.ts'
 import { readQuestions, tidyQuestions } from './questions.ts'
+import { pruneSessions } from './prune.ts'
+import { readUsage, summarize, todaySummary } from './usage.ts'
 import { checkpoint, evolveApply, listCheckpoints, rollback, runEvals } from './evolve.ts'
 import { createInterface } from 'node:readline'
-import { fmtDateTime, nowIso, truncate } from './util.ts'
+import { dateKey, fmtDateTime, nowIso, truncate } from './util.ts'
 
 const VERSION = '0.1.0'
 const tty = process.stdout.isTTY
@@ -195,6 +197,8 @@ function cmdStatus(flags: Record<string, string | boolean>): void {
 
   console.log(bold(`${cfg.name} · ${cfg.home}`))
   kv('mind', cfg.mind)
+  kv('body', cfg.body === 'sdk' ? 'sdk（常驻）' : 'headless（兜底）')
+  kv('今日 tokens', String(todaySummary(cfg).total))
   kv('git', isRepo(cfg.mind) ? (statusPorcelain(cfg.mind) ? c.yellow('有未提交变更') : c.green('clean')) : c.red('不是仓库'))
   kv('cards', `${cards.length} 张 ${c.dim([...byType].map(([t, n]) => `${t}:${n}`).join(' '))}`)
   kv('log', `${days.length} 天 / ${readEvents(cfg.mind).length} 条${last ? `，最近 ${fmtDateTime(last.ts, cfg.timezone)}` : ''}`)
@@ -334,6 +338,40 @@ function cmdQuestions(flags: Record<string, string | boolean>): void {
   for (const q of open) console.log(`- [ ] ${q.day} · ${q.text}`)
   console.log('')
   console.log(c.dim(`共 ${open.length} 条待答 / ${items.length - open.length} 条已答`))
+}
+
+function cmdUsage(flags: Record<string, string | boolean>): void {
+  const cfg = requireMind()
+  const days = Number(flags.days ?? 1)
+  const entries = readUsage(cfg, days)
+  const s = summarize(entries)
+  const byDay: Record<string, number> = {}
+  for (const e of entries) {
+    const d = dateKey(e.ts, cfg.timezone)
+    byDay[d] = (byDay[d] ?? 0) + e.total
+  }
+  console.log(`最近 ${days} 天：${s.total} tokens（输入 ${s.input} / 输出 ${s.output}，${s.calls} 次调用）`)
+  for (const [d, v] of Object.entries(byDay).sort()) console.log(`  ${d}  ${v}`)
+  const src = Object.entries(s.bySource).sort((a, b) => b[1] - a[1])
+  if (src.length) console.log(`  来源：${src.map(([k, v]) => `${k} ${v}`).join(' / ')}`)
+  const limit = cfg.budget.dailyTokens
+  console.log(
+    limit
+      ? `  今日预算：${todaySummary(cfg).total}/${limit}`
+      : '  今日预算：未设上限（config.yaml budget.dailyTokens）',
+  )
+}
+
+function cmdPrune(flags: Record<string, string | boolean>): void {
+  const cfg = requireMind()
+  const r = pruneSessions(cfg, {
+    keep: flags.keep ? Number(flags.keep) : 5,
+    dryRun: !!flags['dry-run'],
+  })
+  console.log(
+    `${flags['dry-run'] ? c.yellow('演练：') : c.green('✓ ')}清理 ${r.removed} 个会话，保留 ${r.kept} 个，释放 ${Math.round(r.freedBytes / 1024)} KB`,
+  )
+  kv('目录', r.root)
 }
 
 function cmdThread(): void {
@@ -608,6 +646,8 @@ ${bold('记忆')}
   index                     重建全部索引
   lint [--json]             体检
   questions [--tidy]        列出/整理待答问题
+  prune [--keep N] [--dry-run]  清理旧的 DSH 会话目录
+  usage [--days N]             token 用量与预算
 
 ${bold('代谢')}
   consolidate [--dry-run] [--all] [--max-chars N]   日志 → 卡片/纪要/git
@@ -688,6 +728,12 @@ async function main(): Promise<void> {
       break
     case 'questions':
       cmdQuestions(flags)
+      break
+    case 'prune':
+      cmdPrune(flags)
+      break
+    case 'usage':
+      cmdUsage(flags)
       break
     case 'context':
       cmdContext(flags, pos)

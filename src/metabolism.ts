@@ -20,7 +20,9 @@ import {
 } from './mind.ts'
 import type { Card } from './mind.ts'
 import { appendEvent, readEvents } from './log.ts'
+import { pruneSessions } from './prune.ts'
 import { dateKey, fmtDateTime, nowIso, truncate } from './util.ts'
+import { overDailyBudget } from './usage.ts'
 import { addQuestion } from './questions.ts'
 
 export interface MetabolismState {
@@ -194,6 +196,7 @@ export async function generateBrief(
     { role: 'user', content: user },
   ]
   const { data } = await chatJson<BriefPayload>(cfg, messages, {
+    source: weekly ? 'review' : 'brief',
     model: cfg.llm.consolidationModel,
     maxTokens: 2000,
     reasoningEffort: 'none',
@@ -344,15 +347,20 @@ export async function tick(
   const weekday = new Intl.DateTimeFormat('en-GB', { timeZone: cfg.timezone, weekday: 'short' }).format(now)
   const actions: string[] = []
   const skipped: string[] = []
+  const overBudget = overDailyBudget(cfg)
 
-  const dailyDue = (hour >= 9 || !!opts.force) && state.lastDailyDay !== today
-  const weeklyDue = (weekday === 'Sun' || !!opts.force) && state.lastWeeklyWeek !== week
+  const quietOk = hour >= 9 && hour < 22
+  const dailyDue = (quietOk || !!opts.force) && state.lastDailyDay !== today
+
+  const weeklyDue = ((quietOk && weekday === 'Sun') || !!opts.force) && state.lastWeeklyWeek !== week
   const backupDue =
     !!opts.force ||
     !state.lastBackup ||
     now.getTime() - new Date(state.lastBackup).getTime() > 20 * 3_600_000
 
-  if (weeklyDue) {
+  if (overBudget) skipped.push('主动简报/复盘（今日 token 预算已用尽）')
+
+  if (weeklyDue && !overBudget) {
     try {
       const r = await generateBrief(cfg, { weekly: true, dryRun: opts.dryRun })
       actions.push(r.skipped ? `周复盘跳过：${r.reason}` : `周复盘：${r.title}`)
@@ -361,7 +369,7 @@ export async function tick(
     }
   } else skipped.push('周复盘（未到）')
 
-  if (dailyDue) {
+  if (dailyDue && !overBudget) {
     try {
       const r = await generateBrief(cfg, { dryRun: opts.dryRun })
       actions.push(r.skipped ? `日简报跳过：${r.reason}` : `日简报：${r.title}`)
@@ -375,7 +383,10 @@ export async function tick(
     else {
       try {
         const r = backup(cfg)
-        actions.push(`备份：${r.files.length} 个 bundle，清理 ${r.pruned} 个${r.note ? `；${r.note}` : ''}`)
+        const p = pruneSessions(cfg, { keep: 5 })
+        actions.push(
+          `备份：${r.files.length} 个 bundle，清理 ${r.pruned} 个旧包；会话清理 ${p.removed} 个（${Math.round(p.freedBytes / 1024)} KB）`,
+        )
       } catch (err) {
         actions.push(`备份失败：${(err as Error).message}`)
       }

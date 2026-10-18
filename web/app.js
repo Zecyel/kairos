@@ -565,7 +565,7 @@ async function openArtifact(a) {
     return
   }
   if (a.kind === 'html') {
-    content.innerHTML = `<iframe src="${a.url}" sandbox="allow-scripts allow-same-origin"></iframe>`
+    content.innerHTML = `<iframe src="${a.url}" sandbox="allow-scripts"></iframe>`
     return
   }
   content.innerHTML = '<div class="hint">加载中…</div>'

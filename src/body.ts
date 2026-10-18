@@ -9,6 +9,7 @@ import { readJson, writeJson, ensureDir } from './fsx.ts'
 import type { KairosConfig } from './config.ts'
 import { nowIso } from './util.ts'
 import { SdkBody } from './body-sdk.ts'
+import { parseUsage, recordUsage } from './usage.ts'
 
 export interface ToolCall {
   tool: string
@@ -33,6 +34,7 @@ export interface HeadlessOptions {
   sessionId?: string | null
   timeoutMs?: number
   onText?: (delta: string) => void
+  onTool?: (call: ToolCall) => void
 }
 
 function dshBin(): string {
@@ -95,6 +97,7 @@ export function runHeadless(cfg: KairosConfig, opts: HeadlessOptions): Promise<H
         }
         tools.push(call)
         if (typeof ev.callId === 'string') byId.set(ev.callId, call)
+        opts.onTool?.(call)
       } else if (type === 'tool_result') {
         const call = typeof ev.callId === 'string' ? byId.get(ev.callId) : undefined
         if (call) {
@@ -274,7 +277,9 @@ export async function takeTurn(
           mimeType: nativeImageMime(a.path) as string,
         }))
       const prompt = composePrompt(opts.contextText, userText, attachments, { nativeImages: true })
-      const r = await sdkBody(cfg).prompt({ text: prompt, images })
+      const r = await sdkBody(cfg).prompt({ text: prompt, images, onTool: opts.onTool })
+      const used = parseUsage(r.usage)
+      recordUsage(cfg, { source: 'turn', model: cfg.llm.model, ...used })
       return {
         result: {
           sessionId: r.sessionId,
@@ -298,12 +303,15 @@ export async function takeTurn(
     prompt,
     sessionId: opts.thread.sessionId,
     onText: opts.onText,
+    onTool: opts.onTool,
   })
   if (result.exitCode !== 0 && opts.thread.sessionId) {
-    result = await runHeadless(cfg, { prompt, sessionId: null, onText: opts.onText })
+    result = await runHeadless(cfg, { prompt, sessionId: null, onText: opts.onText, onTool: opts.onTool })
   }
   if (result.exitCode !== 0 && !result.text) {
     throw new Error(`DSH 执行失败（exit ${result.exitCode}）：${result.stderr.slice(0, 400)}`)
   }
+  const used = parseUsage(result.usage)
+  recordUsage(cfg, { source: 'turn', model: cfg.llm.model, ...used })
   return { result, thread: nextThread(result.sessionId ?? opts.thread.sessionId) }
 }

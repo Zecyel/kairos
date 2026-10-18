@@ -366,6 +366,7 @@ export async function consolidate(
     digest?: Record<string, unknown>
     selfUpdate?: string
   }>(cfg, messages, {
+    source: 'consolidate',
     model: opts.model ?? cfg.llm.consolidationModel,
     maxTokens: 5000,
     reasoningEffort: 'none',
@@ -386,6 +387,7 @@ export async function consolidate(
       cfg,
       retryMessages,
       {
+        source: 'consolidate',
         model: opts.model ?? cfg.llm.consolidationModel,
         maxTokens: 5000,
         reasoningEffort: 'none',

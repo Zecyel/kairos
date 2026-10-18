@@ -3,6 +3,7 @@
 import { join } from 'node:path'
 import type { KairosConfig } from './config.ts'
 import { readText } from './fsx.ts'
+import { parseUsage, recordUsage } from './usage.ts'
 
 export type ContentPart =
   | { type: 'text'; text: string }
@@ -15,6 +16,8 @@ export interface ChatMessage {
 
 export interface ChatOptions {
   model?: string
+  /** 记账来源：turn / consolidate / brief / vision / llm */
+  source?: string
   maxTokens?: number
   temperature?: number
   reasoningEffort?: string
@@ -138,6 +141,14 @@ export async function chat(
         usage?: Record<string, unknown>
       }
       const msg = json.choices?.[0]?.message
+      const parsed = parseUsage(json.usage)
+      recordUsage(cfg, {
+        source: opts.source ?? 'llm',
+        model,
+        input: parsed.input,
+        output: parsed.output,
+        total: parsed.total,
+      })
       return {
         text: msg?.content ?? '',
         reasoning: msg?.reasoning_content,

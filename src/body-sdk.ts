@@ -24,6 +24,7 @@ export interface SdkTurnOptions {
   text: string
   images?: SdkImage[]
   timeoutMs?: number
+  onTool?: (call: ToolCall) => void
 }
 
 export interface SdkTurnResult {
@@ -67,6 +68,7 @@ export class SdkBody {
   private liveDone = false
   private settleTimer: NodeJS.Timeout | null = null
   private settleDeadline = 0
+  private onTool?: (call: ToolCall) => void
   private stderr = ''
   private sessionId = `${SDK_SESSION_PREFIX}-${Date.now().toString(36)}`
 
@@ -239,6 +241,7 @@ export class SdkBody {
       live.tools.push(call)
       const callId = String(data.callId ?? '')
       if (callId) live.byCallId.set(callId, call)
+      this.onTool?.(call)
       return
     }
     // tool/result
@@ -290,6 +293,7 @@ export class SdkBody {
 
   async prompt(opts: SdkTurnOptions): Promise<SdkTurnResult> {
     await this.ensureStarted()
+    this.onTool = opts.onTool
     const sessionId = opts.sessionId ?? this.sessionId
     const blocks: Array<Record<string, unknown>> = [{ type: 'text', text: opts.text }]
     for (const img of opts.images ?? []) {

@@ -47,6 +47,8 @@ $EDITOR ~/.kairos/vault/secrets.env   # 写 DEEPSEEK_API_KEY
 ./bin/kairos eval                 # 对当前的自己跑全套体检
 ./bin/kairos evolve -m "改了什么" --restart   # 体检通过 → 提交 → tag → 重启
 ./bin/kairos rollback <tag> --yes # 回滚身体
+./bin/kairos usage                # token 用量与预算
+./bin/kairos prune                # 清理旧 DSH 会话
 ```
 
 安装成全局命令：`ln -s "$PWD/bin/kairos" /usr/local/bin/kairos`

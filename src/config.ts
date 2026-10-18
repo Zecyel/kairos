@@ -17,6 +17,11 @@ export interface LlmConfig {
   maxRetries: number
 }
 
+export interface BudgetConfig {
+  /** 每日 token 上限（0 = 不限）。超了会降级：缩短上下文、暂停主动简报。 */
+  dailyTokens: number
+}
+
 export interface GitConfig {
   autoCommit: boolean
   userName: string
@@ -39,6 +44,7 @@ export interface KairosConfig {
   /** 身体适配器：sdk（常驻、原生图片）或 headless（每回合起进程，兜底） */
   body: 'sdk' | 'headless'
   llm: LlmConfig
+  budget: BudgetConfig
   git: GitConfig
 }
 
@@ -70,6 +76,7 @@ export function defaultConfig(home: string = resolveHome()): KairosConfig {
       timeoutMs: 180_000,
       maxRetries: 2,
     },
+    budget: { dailyTokens: 0 },
     git: {
       autoCommit: true,
       userName: 'Kairos',

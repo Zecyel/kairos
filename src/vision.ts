@@ -48,7 +48,7 @@ export async function describeImage(
         ],
       },
     ],
-    { maxTokens: 700, reasoningEffort: 'none', temperature: 0.1 },
+    { source: 'vision', maxTokens: 700, reasoningEffort: 'none', temperature: 0.1 },
   )
   return { description: r.text.trim(), mime }
 }
