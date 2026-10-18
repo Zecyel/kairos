@@ -515,13 +515,68 @@ async function doSearch(q) {
 
 function switchView(name) {
   state.view = name
-  for (const v of ['chat', 'memory', 'inbox']) {
+  for (const v of ['chat', 'memory', 'inbox', 'artifacts']) {
     $(`#${v}`).classList.toggle('hidden', v !== name)
   }
   for (const b of document.querySelectorAll('#tabs button')) {
     b.classList.toggle('active', b.dataset.view === name)
   }
   if (name === 'chat') messagesEl.scrollTop = messagesEl.scrollHeight
+  if (name === 'artifacts') void loadArtifacts()
+}
+
+const KIND_ICON = { image: '▣', html: '▤', markdown: '¶', text: '≡', pdf: '▤', file: '◆' }
+
+async function loadArtifacts() {
+  const grid = $('#artifact-grid')
+  try {
+    const { items } = await api('api/artifacts')
+    grid.innerHTML = ''
+    if (!items.length) {
+      grid.appendChild(el('div', 'hint', '还没有产物。让它做个页面或图试试。'))
+      return
+    }
+    for (const a of items) {
+      const card = el('div', 'artifact')
+      const thumb = el('div', 'thumb')
+      if (a.kind === 'image') thumb.style.backgroundImage = `url(${a.url})`
+      else thumb.textContent = KIND_ICON[a.kind] || '◆'
+      card.appendChild(thumb)
+      const info = el('div', 'info')
+      info.appendChild(el('div', 'n', a.name))
+      info.appendChild(el('div', 'd', `${Math.max(1, Math.round(a.size / 1024))} KB · ${a.mtime.slice(0, 10)}`))
+      card.appendChild(info)
+      card.onclick = () => openArtifact(a)
+      grid.appendChild(card)
+    }
+  } catch (err) {
+    grid.innerHTML = ''
+    grid.appendChild(el('div', 'hint', `加载失败：${err.message}`))
+  }
+}
+
+async function openArtifact(a) {
+  const modal = $('#modal')
+  modal.classList.remove('hidden')
+  $('#modal-title').textContent = a.name
+  const content = $('#modal-content')
+  if (a.kind === 'image') {
+    content.innerHTML = `<img src="${a.url}" alt="${esc(a.name)}">`
+    return
+  }
+  if (a.kind === 'html') {
+    content.innerHTML = `<iframe src="${a.url}" sandbox="allow-scripts allow-same-origin"></iframe>`
+    return
+  }
+  content.innerHTML = '<div class="hint">加载中…</div>'
+  try {
+    const res = await fetch(a.url)
+    const text = await res.text()
+    content.innerHTML =
+      a.kind === 'markdown' ? markdown(stripFrontmatter(text)) : `<pre>${esc(text.slice(0, 20000))}</pre>`
+  } catch (err) {
+    content.innerHTML = `<div class="hint">打开失败：${esc(err.message)}</div>`
+  }
 }
 
 // ---------- 启动 ----------

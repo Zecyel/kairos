@@ -44,6 +44,11 @@
       <div id="stats"></div>
     </main>
 
+    <main id="artifacts" class="view hidden">
+      <div class="view-head"><div class="hint">它做出来的东西：截图、页面、文件</div></div>
+      <div id="artifact-grid" class="grid"></div>
+    </main>
+
     <div id="attachments" class="hidden"></div>
 
     <form id="composer" autocomplete="off">
@@ -59,6 +64,7 @@
       <button data-view="chat" class="active"><span>对话</span></button>
       <button data-view="memory"><span>记忆</span><i id="badge-cards" class="badge hidden"></i></button>
       <button data-view="inbox"><span>待办</span><i id="badge-questions" class="badge hidden"></i></button>
+      <button data-view="artifacts"><span>产物</span></button>
     </nav>
   </div>
 

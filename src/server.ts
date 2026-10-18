@@ -144,15 +144,20 @@ function bootstrap(): unknown {
   const schema = loadSchema(cfg.mind)
   const cards = scanCards(cfg.mind, schema).map(cardMeta)
   const thread = loadThread(cfg)
-  const events = readEvents(cfg.mind, { limit: 200 })
-    .filter((e) => e.kind === 'turn')
+  const events = readEvents(cfg.mind, { limit: 240 })
+    .filter((e) => e.kind === 'turn' || e.kind === 'brief' || e.kind === 'review')
     .slice(-40)
-    .map((e) => ({
-      role: e.role === 'user' ? 'user' : 'kairos',
-      text: String(e.text ?? ''),
-      ts: String(e.ts),
-      at: fmtDateTime(String(e.ts), cfg.timezone),
-    }))
+    .map((e) => {
+      const kind = String(e.kind)
+      const raw = String(e.text ?? '')
+      const prefix = kind === 'brief' ? '[日简报] ' : kind === 'review' ? '[周复盘] ' : ''
+      return {
+        role: e.role === 'user' ? 'user' : 'kairos',
+        text: `${prefix}${raw}`,
+        ts: String(e.ts),
+        at: fmtDateTime(String(e.ts), cfg.timezone),
+      }
+    })
   const cursor = readCursor(cfg)
   const pending = cursor.lastTs ? readEvents(cfg.mind, { sinceTs: cursor.lastTs }).length : readEvents(cfg.mind).length
   return {
@@ -340,6 +345,72 @@ async function handleUpload(req: IncomingMessage, res: ServerResponse): Promise<
   json(res, 200, { path: abs, rel, url, name: rawName, description, kind: contentType(abs) })
 }
 
+// ---------- 产物 ----------
+
+interface ArtifactItem {
+  rel: string
+  name: string
+  kind: 'image' | 'html' | 'markdown' | 'text' | 'pdf' | 'file'
+  size: number
+  mtime: string
+  url: string
+}
+
+function artifactKind(name: string): ArtifactItem['kind'] {
+  const ext = extname(name).toLowerCase()
+  if (['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext)) return 'image'
+  if (['.html', '.htm'].includes(ext)) return 'html'
+  if (['.md', '.markdown'].includes(ext)) return 'markdown'
+  if (['.txt', '.json', '.csv', '.log', '.yaml', '.yml'].includes(ext)) return 'text'
+  if (ext === '.pdf') return 'pdf'
+  return 'file'
+}
+
+function listArtifacts(limit = 60): ArtifactItem[] {
+  const roots = ['artifacts', 'uploads', 'projects']
+  const out: ArtifactItem[] = []
+  const walk = (rel: string, depth: number): void => {
+    if (depth > 3) return
+    const abs = join(cfg.workspace, rel)
+    let entries: ReturnType<typeof readdirSync>
+    try {
+      entries = readdirSync(abs, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue
+      const childRel = `${rel}/${e.name}`
+      if (e.isDirectory()) {
+        walk(childRel, depth + 1)
+        continue
+      }
+      if (!e.isFile()) continue
+      const full = join(cfg.workspace, childRel)
+      let st
+      try {
+        st = statSync(full)
+      } catch {
+        continue
+      }
+      out.push({
+        rel: childRel,
+        name: e.name,
+        kind: artifactKind(e.name),
+        size: st.size,
+        mtime: new Date(st.mtimeMs).toISOString(),
+        url: `/api/file?path=${encodeURIComponent(childRel)}`,
+      })
+    }
+  }
+  for (const root of roots) {
+    if (existsSync(join(cfg.workspace, root))) walk(root, 0)
+  }
+  // 公开前缀的 URL 在子路径部署下也要相对
+  for (const a of out) a.url = a.url.replace(/^\//, '')
+  return out.sort((a, b) => (a.mtime < b.mtime ? 1 : -1)).slice(0, limit)
+}
+
 // ---------- 路由 ----------
 
 const server = createServer((req, res) => {
@@ -377,6 +448,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     const q = String(url.searchParams.get('q') ?? '')
     return json(res, 200, { hits: q ? searchCards(cfg.mind, schema, q, 12) : [] })
   }
+  if (path === '/api/artifacts') return json(res, 200, { items: listArtifacts() })
   if (path === '/api/file') {
     return serveWorkspaceFile(res, String(url.searchParams.get('path') ?? ''))
   }
