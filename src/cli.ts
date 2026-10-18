@@ -35,6 +35,9 @@ import { consolidate, readCursor } from './consolidate.ts'
 import { lintMind } from './lint.ts'
 import { commitAll, ensureRepo, isRepo, recentCommits, statusPorcelain } from './git.ts'
 import { chat, llmReady } from './llm.ts'
+import { loadThread, saveThread, takeTurn } from './body.ts'
+import type { ToolCall } from './body.ts'
+import { createInterface } from 'node:readline'
 import { fmtDateTime, nowIso, truncate } from './util.ts'
 
 const VERSION = '0.1.0'
@@ -255,6 +258,119 @@ function cmdNote(flags: Record<string, string | boolean>, pos: string[]): void {
   console.log(`${c.green('✓')} 记下了 ${c.dim(fmtDateTime(ev.ts, cfg.timezone))}`)
 }
 
+function logToolCall(cfg: KairosConfig, call: ToolCall): void {
+  const input = call.input
+  const desc =
+    typeof input.command === 'string'
+      ? input.command
+      : typeof input.description === 'string'
+        ? input.description
+        : JSON.stringify(input).slice(0, 300)
+  const result = typeof call.result === 'string' ? call.result.slice(0, 300) : ''
+  appendEvent(cfg, {
+    kind: 'action',
+    tool: call.tool,
+    text: `${call.tool}: ${desc}${result ? ` → ${result}` : ''}`,
+  })
+}
+
+/** 一个对话回合：记忆注入 → 身体执行 → 写日志。 */
+async function doTurn(
+  cfg: KairosConfig,
+  userText: string,
+  opts: { stream?: boolean } = {},
+): Promise<{ reply: string; ms: number; sessionId: string | null; contextChars: number }> {
+  const thread = loadThread(cfg)
+  const ctx = buildContext(cfg, { query: userText })
+  appendEvent(cfg, { kind: 'turn', role: 'user', text: userText, thread: 'main' })
+  let streamed = ''
+  const r = await takeTurn(cfg, userText, {
+    contextText: ctx.text,
+    thread,
+    onText: opts.stream
+      ? (d) => {
+          streamed += d
+          process.stdout.write(d)
+        }
+      : undefined,
+  })
+  saveThread(cfg, r.thread)
+  for (const call of r.result.tools.slice(0, 12)) logToolCall(cfg, call)
+  appendEvent(cfg, { kind: 'turn', role: 'kairos', text: r.result.text, thread: 'main' })
+  const reply = r.result.text || streamed
+  return { reply, ms: r.result.ms, sessionId: r.thread.sessionId, contextChars: ctx.chars }
+}
+
+async function cmdAsk(flags: Record<string, string | boolean>, pos: string[]): Promise<void> {
+  const cfg = requireMind()
+  const text = pos.join(' ').trim()
+  if (!text) die('用法：kairos ask "你想说的话"')
+  const stream = !!flags.stream
+  const r = await doTurn(cfg, text, { stream })
+  if (!stream) console.log(r.reply)
+  console.log('')
+  console.log(c.dim(`— ${(r.ms / 1000).toFixed(1)}s · 上下文 ${r.contextChars} 字符 · thread ${r.sessionId ?? '?'}`))
+  if (flags.consolidate && llmReady(cfg)) {
+    const cr = await consolidate(cfg, {})
+    if (!cr.skipped) console.log(c.dim(`— 整合：${cr.applied.length} 项变更${cr.committed ? `，提交 ${cr.committed}` : ''}`))
+  }
+}
+
+async function cmdChat(flags: Record<string, string | boolean>): Promise<void> {
+  const cfg = requireMind()
+  const thread = loadThread(cfg)
+  console.log(bold(`${cfg.name} · 对话线 ${thread.sessionId ?? '（新）'}`))
+  console.log(c.dim('输入 exit 或 Ctrl-D 结束。记忆会自动注入、自动整合。'))
+  console.log('')
+  const rl = createInterface({ input: process.stdin, output: process.stdout })
+  const prompt = (): void => {
+    if (process.stdin.isTTY) process.stdout.write(c.cyan('你> '))
+  }
+  prompt()
+  try {
+    for await (const raw of rl) {
+      const line = raw.trim()
+      if (!line) {
+        prompt()
+        continue
+      }
+      if (line === 'exit' || line === 'quit' || line === '退出') break
+      try {
+        const r = await doTurn(cfg, line, { stream: false })
+        console.log(`${c.bold('Kairos>')} ${r.reply}`)
+        console.log(c.dim(`   ${(r.ms / 1000).toFixed(1)}s · 上下文 ${r.contextChars} 字符 · ${r.sessionId ?? '?'}`))
+      } catch (err) {
+        console.log(c.red(`错误：${(err as Error).message}`))
+      }
+      prompt()
+    }
+  } finally {
+    rl.close()
+  }
+  if (llmReady(cfg)) {
+    console.log(c.dim('整合中…'))
+    try {
+      const cr = await consolidate(cfg, {})
+      console.log(
+        cr.skipped
+          ? c.dim('没有新事件')
+          : c.green(`✓ 整合 ${cr.applied.length} 项变更${cr.committed ? `，提交 ${cr.committed}` : ''}`),
+      )
+    } catch (err) {
+      console.log(c.yellow(`整合失败：${(err as Error).message}`))
+    }
+  }
+}
+
+function cmdThread(): void {
+  const cfg = requireMind()
+  const t = loadThread(cfg)
+  kv('session', t.sessionId ?? '（还没开始）')
+  kv('turns', String(t.turns))
+  kv('created', t.createdAt ?? '-')
+  kv('last', t.lastAt ?? '-')
+}
+
 /** 从 stdin 读 JSONL 事件并追加（运行时适配器用）。 */
 async function cmdIngest(): Promise<void> {
   const cfg = requireMind()
@@ -423,6 +539,8 @@ ${bold('实例')}
 
 ${bold('记忆')}
   note "内容"               快速记一笔（进日志）
+  ask "…" [--stream]        和一个回合：注入记忆 → DSH → 回答
+  chat                      进入连续对话（同一条 thread）
   ingest                    从 stdin 读 JSONL 事件（运行时用）
   log [--limit N]           查看最近事件
   recall "关键词" [--limit] 结构性召回：索引 + 检索
@@ -472,6 +590,15 @@ async function main(): Promise<void> {
       break
     case 'ingest':
       await cmdIngest()
+      break
+    case 'ask':
+      await cmdAsk(flags, pos)
+      break
+    case 'chat':
+      await cmdChat(flags)
+      break
+    case 'thread':
+      cmdThread()
       break
     case 'log':
       cmdLog(flags)

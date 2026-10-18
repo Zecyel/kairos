@@ -35,6 +35,9 @@ npm install
 ./bin/kairos init                 # 初始化实例到 ~/.kairos
 $EDITOR ~/.kairos/vault/secrets.env   # 写 DEEPSEEK_API_KEY
 ./bin/kairos doctor               # 自检
+
+./bin/kairos ask "你还记得我是谁吗"    # 一个回合：注入记忆 → DSH → 回答
+./bin/kairos chat                 # 连续对话（同一条 thread，退出时自动整合）
 ./bin/kairos note "第一句话"       # 记一笔
 ./bin/kairos consolidate          # 日志 → 卡片 → 纪要 → git commit
 ./bin/kairos context --query "第一句话"   # 看模型会拿到的上下文
@@ -56,7 +59,7 @@ $EDITOR ~/.kairos/vault/secrets.env   # 写 DEEPSEEK_API_KEY
 ## 状态
 
 - [x] **M0** 契约 + 骨架 + 记忆内核（init / note / recall / context / consolidate / index / lint / git）
-- [ ] **M1** DSH 身体接入：单一对话线、记忆注入
+- [x] **M1** DSH 身体接入：单一对话线（`thread.json`）、记忆注入、工具留痕、自动整合（CLI 版）
 - [ ] **M2** 移动端 Web：流式对话、图片、记忆与简报视图
 - [ ] **M3** 代谢：回合后整合、每日简报、备份、自演化闸门
 - [ ] **M4** 多模态产出、飞书通道（可选）
