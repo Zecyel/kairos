@@ -29,6 +29,7 @@ import {
 import { appendEvent, readEvents, searchEvents } from '../src/log.ts'
 import { applyOps } from '../src/consolidate.ts'
 import { buildContext } from '../src/context.ts'
+import { composePrompt, nativeImageMime } from '../src/body.ts'
 import { lintMind } from '../src/lint.ts'
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -206,6 +207,22 @@ test('applyOps 拒绝越界与受保护目标', () => {
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
+})
+
+test('原生图片与附件 prompt 组装', () => {
+  assert.equal(nativeImageMime('/x/a.png'), 'image/png')
+  assert.equal(nativeImageMime('/x/a.jpeg'), 'image/jpeg')
+  assert.equal(nativeImageMime('/x/a.heic'), null)
+  const native = composePrompt('记忆', '看图', [{ path: '/x/a.png', name: 'a.png' }], { nativeImages: true })
+  assert.match(native, /\[附图 1\] a\.png/)
+  assert.ok(!native.includes('/x/a.png'), '原生图片不应暴露路径')
+  const fallback = composePrompt(
+    '记忆',
+    '看图',
+    [{ path: '/x/a.heic', name: 'a.heic', description: '一张图' }],
+    { nativeImages: true },
+  )
+  assert.match(fallback, /视觉预读：一张图/)
 })
 
 test('context 受预算约束且包含心核', () => {
