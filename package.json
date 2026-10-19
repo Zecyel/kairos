@@ -17,6 +17,7 @@
     "node": ">=24"
   },
   "dependencies": {
+    "@deepseek-ai/dsh": "0.2.0-rc.2",
     "js-yaml": "^4.1.0"
   }
 }
