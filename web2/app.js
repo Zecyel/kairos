@@ -7,8 +7,9 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 let state = { memory: [], artifacts: [], tasks: [], transcript: [], skills: [], counts: {}, session: {} };
 let selectedMemory = null;
 let sending = false;
+let lastKey = '';
 
-/* ---------------- 工具 ---------------- */
+/* ---------------- 基础 ---------------- */
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const inline = (s) => esc(s)
@@ -27,7 +28,8 @@ function markdown(src) {
     let m;
     if ((m = /^(#{1,4})\s+(.*)$/.exec(t))) {
       flush();
-      out.push(`<h${Math.min(4, m[1].length + 1)}>${inline(m[2])}</h${Math.min(4, m[1].length + 1)}>`);
+      const lvl = Math.min(4, m[1].length + 1);
+      out.push(`<h${lvl}>${inline(m[2])}</h${lvl}>`);
       continue;
     }
     if ((m = /^[-*]\s+(.*)$/.exec(t))) {
@@ -57,6 +59,16 @@ async function api(path, options) {
   return res;
 }
 
+let toastTimer = null;
+function toast(message) {
+  const el = $('#toast');
+  if (!el) return;
+  el.textContent = message;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+}
+
 /* ---------------- 导航计数 ---------------- */
 
 const NAV_KEYS = { chat: 'turns', memory: 'memory', artifacts: 'artifacts', tasks: 'tasks' };
@@ -64,9 +76,9 @@ const NAV_KEYS = { chat: 'turns', memory: 'memory', artifacts: 'artifacts', task
 function renderCounts() {
   for (const btn of $$('#nav .nav-item')) {
     const key = NAV_KEYS[btn.dataset.view];
-    let value = 0;
-    if (key === 'turns') value = state.transcript.filter((e) => e.role === 'user').length;
-    else value = Number(state.counts[key] || 0);
+    const value = key === 'turns'
+      ? state.transcript.filter((e) => e.role === 'user').length
+      : Number(state.counts[key] || 0);
     let em = btn.querySelector('em');
     if (!em) { em = document.createElement('em'); btn.appendChild(em); }
     em.textContent = value;
@@ -75,16 +87,40 @@ function renderCounts() {
 
 /* ---------------- 对话 ---------------- */
 
-function renderMessages() {
-  const box = $('#messages');
-  box.innerHTML = '';
+function nearBottom() {
+  const view = $('#view-chat');
+  return view.scrollHeight - view.scrollTop - view.clientHeight < 120;
+}
+
+function renderSkeleton() {
+  $('#messages').innerHTML = `<div class="skeleton" aria-hidden="true">
+    <div class="sk w45"></div><div class="sk w85"></div><div class="sk w70"></div>
+    <div class="sk w45" style="margin-top:14px"></div><div class="sk w70"></div>
+  </div>`;
+}
+
+function renderMessages(force = false) {
   const history = state.transcript || [];
+  const key = history.length + ':' + (history[history.length - 1]?.ts || '');
+  if (!force && key === lastKey) return;
+  lastKey = key;
+  const stick = nearBottom() || history.length <= 1;
+
+  const box = $('#messages');
+  box.classList.toggle('empty', !history.length);
+  box.innerHTML = '';
   if (!history.length) {
     box.innerHTML = `<div class="empty-state">
       <h2>还没有对话</h2>
       <p>说第一句话，Kairos 会从零开始记住你。</p>
+      <div class="suggestions">
+        <button data-fill="介绍一下你自己">介绍一下你自己</button>
+        <button data-fill="你现在能做什么？">你现在能做什么？</button>
+        <button data-view-jump="memory">看看记忆层</button>
+      </div>
       <p class="hint">会话持久 · 记忆写在 memory/ 文件里 · 不靠向量库</p>
     </div>`;
+    bindSuggestions();
     return;
   }
   for (const m of history) {
@@ -108,12 +144,34 @@ function renderMessages() {
     wrap.appendChild(body);
     box.appendChild(wrap);
   }
-  scrollToBottom();
+  if (stick) scrollToBottom();
+  updateScrollButton();
+}
+
+function bindSuggestions() {
+  for (const b of $$('#messages .suggestions button')) {
+    b.addEventListener('click', () => {
+      if (b.dataset.viewJump) { switchView(b.dataset.viewJump); return }
+      const input = $('#input');
+      input.value = b.dataset.fill || '';
+      input.focus();
+      input.dispatchEvent(new Event('input'));
+    });
+  }
 }
 
 function scrollToBottom() {
   const view = $('#view-chat');
   view.scrollTop = view.scrollHeight;
+  updateScrollButton();
+}
+
+function updateScrollButton() {
+  const view = $('#view-chat');
+  const btn = $('#scroll-down');
+  if (!btn) return;
+  const far = view.scrollHeight - view.scrollTop - view.clientHeight > 220;
+  btn.classList.toggle('hidden', !far || !state.transcript.length);
 }
 
 function setSession(live) {
@@ -131,23 +189,30 @@ async function loadState() {
   renderArtifacts();
   renderTasks();
   renderPanelMemory();
-  setSession(!!state.session?.live);
+  setSession(true);
   const note = $('#panel-note');
   if (note) note.textContent = `会话 ${state.session?.turns || 0} 轮 · 记忆 ${state.memory.length} 条`;
+  const st = $('#stat-turns'); if (st) st.textContent = `${state.session?.turns || 0} 轮`;
+  const sm = $('#stat-memory'); if (sm) sm.textContent = `${state.memory.length} 条`;
 }
 
 /* ---------------- 发送 ---------------- */
 
+function syncSendState() {
+  const input = $('#input');
+  const btn = $('#send');
+  if (btn) btn.disabled = sending || !input.value.trim();
+}
+
 async function sendTurn(text) {
   if (sending) return;
   sending = true;
-  $('#status-line').classList.remove('hidden');
-  $('#status-line').textContent = '正在回复…';
-  $('#send').disabled = true;
+  $('#send').classList.add('sending');
+  syncSendState();
+  $('#session-state').textContent = '回复中…';
 
-  // 乐观插入用户消息
   state.transcript.push({ ts: new Date().toISOString(), role: 'user', text });
-  renderMessages();
+  renderMessages(true);
   renderCounts();
 
   const holder = document.createElement('div');
@@ -180,21 +245,22 @@ async function sendTurn(text) {
         if (ev.type === 'text' && ev.delta) {
           streamed += ev.delta;
           body.innerHTML = markdown(streamed);
-          scrollToBottom();
+          if (nearBottom()) scrollToBottom();
         } else if (ev.type === 'error') {
           body.innerHTML = `<span class="error">${esc(ev.message)}</span>`;
         } else if (ev.type === 'done') {
-          $('#status-line').textContent = `完成 · ${(ev.ms / 1000).toFixed(1)}s`;
+          /* 完成时间不打断界面 */
         }
       }
     }
     if (streamed) state.transcript.push({ ts: new Date().toISOString(), role: 'kairos', text: streamed });
   } catch (err) {
     body.innerHTML = `<span class="error">${esc(err.message)}</span>`;
+    toast(err.message);
   } finally {
     sending = false;
-    $('#send').disabled = false;
-    setTimeout(() => $('#status-line').classList.add('hidden'), 1200);
+    $('#send').classList.remove('sending');
+    syncSendState();
     try { await loadState() } catch { /* ignore */ }
     setSession(true);
   }
@@ -223,6 +289,7 @@ function renderMemoryList() {
   if (!state.memory.length) {
     box.innerHTML = '<div class="split-item"><div class="t" style="color:var(--faint)">还没有记忆</div><div class="p">对话里出现的事实会自动写到这里</div></div>';
     $('#memory-preview').innerHTML = '';
+    selectedMemory = null;
     return;
   }
   for (const f of state.memory) {
@@ -273,19 +340,18 @@ function renderArtifacts() {
   const rows = $('#artifact-rows');
   rows.innerHTML = '';
   if (!state.artifacts.length) {
-    rows.innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">还没有产物</span></span></div>';
+    rows.innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">还没有产物</span><span class="row-sub">让它做页面、图片或报告后会出现在这里</span></span></div>';
   } else {
     for (const a of state.artifacts) rows.appendChild(artifactRow(a, false));
   }
   const panel = $('#panel-artifacts');
   panel.innerHTML = '';
-  for (const a of state.artifacts.slice(0, 3)) panel.appendChild(artifactRow(a, true));
   if (!state.artifacts.length) panel.innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">空</span></span></div>';
+  else for (const a of state.artifacts.slice(0, 3)) panel.appendChild(artifactRow(a, true));
 }
 
 function renderTasks() {
-  const rows = $('#task-rows');
-  rows.innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">还没有启用定时任务</span><span class="row-sub">日简报 / 记忆整理 / 周复盘，接 schedule 后出现在这里</span></span></div>';
+  $('#task-rows').innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">还没有启用定时任务</span><span class="row-sub">日简报 / 记忆整理 / 周复盘，接 schedule 后出现在这里</span></span></div>';
   $('#panel-tasks').innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">未启用</span></span></div>';
 }
 
@@ -328,12 +394,23 @@ function openArtifact(a) {
 
 /* ---------------- 视图 / 主题 ---------------- */
 
+const VIEW_TITLES = { chat: '主线对话', memory: '记忆', artifacts: '产物', tasks: '任务' };
+const VIEW_META = { chat: '持续会话 · 未压缩', memory: '文件是唯一真相源', artifacts: '工作区里的页面、图片、报告', tasks: '定时任务' };
+
 function switchView(name) {
   for (const v of ['chat', 'memory', 'artifacts', 'tasks']) {
     $(`#view-${v}`).classList.toggle('hidden', v !== name);
   }
   $$('#nav .nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
   $$('#mobile-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
+  const title = $('.thread-title');
+  const meta = $('.thread-meta');
+  if (title) title.textContent = VIEW_TITLES[name] || 'Kairos';
+  if (meta) meta.textContent = VIEW_META[name] || '';
+  const composer = $('#composer');
+  if (composer) composer.classList.toggle('hidden', name !== 'chat');
+  if (name === 'chat') { lastKey = ''; renderMessages(true); }
+  updateScrollButton();
 }
 
 const THEME_COLOR = { graphite: '#121316', obsidian: '#08080a', umber: '#171310', slate: '#0f1419', moss: '#101412' };
@@ -347,10 +424,28 @@ function setTheme(name, persist = true) {
   if (persist) localStorage.setItem('kairos-theme', name);
 }
 
+/* ---------------- 移动端视口 ---------------- */
+
+function fitViewport() {
+  const root = document.documentElement;
+  const mobile = window.matchMedia('(max-width: 820px)').matches;
+  if (mobile && window.visualViewport) {
+    root.style.setProperty('--app-h', `${Math.round(window.visualViewport.height)}px`);
+  } else {
+    root.style.removeProperty('--app-h');
+  }
+}
+
 /* ---------------- 初始化 ---------------- */
 
 async function init() {
   setTheme(localStorage.getItem('kairos-theme') || 'graphite', false);
+  fitViewport();
+  window.addEventListener('resize', fitViewport);
+  window.visualViewport?.addEventListener('resize', fitViewport);
+
+  renderSkeleton();
+  renderCounts();
 
   $$('#nav .nav-item').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
   $$('#mobile-tabs button').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
@@ -363,12 +458,14 @@ async function init() {
     if (!text || sending) return;
     input.value = '';
     input.style.height = 'auto';
+    syncSendState();
     sendTurn(text);
   });
   $('#input').addEventListener('input', () => {
     const el = $('#input');
     el.style.height = 'auto';
     el.style.height = Math.min(148, el.scrollHeight) + 'px';
+    syncSendState();
   });
   $('#input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -376,16 +473,25 @@ async function init() {
       $('#composer').requestSubmit();
     }
   });
+  $('#input').addEventListener('focus', () => setTimeout(fitViewport, 250));
 
   $('#modal-close').addEventListener('click', () => $('#modal').classList.add('hidden'));
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') $('#modal').classList.add('hidden'); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#modal').classList.add('hidden'); });
 
-  try { await loadState() } catch (err) {
+  try {
+    await loadState();
+  } catch (err) {
     setSession(false);
     $('#messages').innerHTML = `<div class="empty-state"><h2>连不上 Kairos</h2><p>${esc(err.message)}</p><p class="hint">检查 kairos-gateway 是否在跑</p></div>`;
+    toast('连接失败');
   }
-  setInterval(() => { if (!sending) loadState().catch(() => {}) }, 15000);
+  syncSendState();
+
+  setInterval(() => {
+    if (sending || document.hidden) return;
+    loadState().catch(() => {});
+  }, 15000);
 }
 
 init();
