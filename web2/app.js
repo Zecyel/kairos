@@ -947,6 +947,16 @@ async function init() {
     $('#modal').classList.remove('hidden');
   });
 
+  // 图片加载失败时给一个占位，不留破图标
+  $('#messages').addEventListener('error', (e) => {
+    const img = e.target;
+    if (!img || img.tagName !== 'IMG') return;
+    const span = document.createElement('span');
+    span.className = 'img-broken';
+    span.textContent = img.alt ? `[图片加载失败：${img.alt}]` : '[图片加载失败]';
+    img.replaceWith(span);
+  }, true);
+
   $('#modal-close').addEventListener('click', () => $('#modal').classList.add('hidden'));
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') $('#modal').classList.add('hidden'); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#modal').classList.add('hidden'); });

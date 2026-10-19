@@ -535,3 +535,9 @@ body.col-resizing * { cursor: col-resize !important; }
 .tree-children { display: block; }
 #memory-list { padding: 2px 0 16px; }
 #rail-memory .n { margin-left: auto; flex: none; font-family: var(--mono); font-size: 9.5px; color: var(--faint); }
+
+.img-broken {
+  display: inline-block; font-size: 12px; color: var(--faint);
+  border: 1px dashed var(--line-strong); border-radius: var(--r-xs);
+  padding: 3px 7px; margin: 4px 0;
+}
