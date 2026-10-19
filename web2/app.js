@@ -135,7 +135,11 @@ function renderMessages(force = false) {
     wrap.className = `msg ${m.role === 'user' ? 'user' : 'assistant'}`;
     const time = document.createElement('div');
     time.className = 'time';
-    time.textContent = fmtTime(m.ts);
+    if (m.role === 'user') {
+      time.innerHTML = `<span>${fmtTime(m.ts)}</span><span class="ack">${m.pending ? '发送中…' : '已收到'}</span>`;
+    } else {
+      time.textContent = fmtTime(m.ts);
+    }
     wrap.appendChild(time);
     const body = document.createElement('div');
     body.className = 'body';
@@ -211,9 +215,16 @@ async function sendTurn(text) {
   syncSendState();
   $('#session-state').textContent = '回复中…';
 
-  state.transcript.push({ ts: new Date().toISOString(), role: 'user', text });
+  const userMsg = { ts: new Date().toISOString(), role: 'user', text, pending: true };
+  state.transcript.push(userMsg);
   renderMessages(true);
   renderCounts();
+
+  const t0 = Date.now();
+  const tick = setInterval(() => {
+    if (!sending) return;
+    $('#session-state').textContent = `回复中 · ${Math.round((Date.now() - t0) / 1000)}s`;
+  }, 1000);
 
   const holder = document.createElement('div');
   holder.className = 'msg assistant';
@@ -242,7 +253,11 @@ async function sendTurn(text) {
         if (!line.trim()) continue;
         let ev;
         try { ev = JSON.parse(line) } catch { continue }
-        if (ev.type === 'text' && ev.delta) {
+        if (ev.type === 'start') {
+          userMsg.pending = false;
+          const lastAck = [...document.querySelectorAll('#messages .msg.user .ack')].pop();
+          if (lastAck) lastAck.textContent = '已收到';
+        } else if (ev.type === 'text' && ev.delta) {
           streamed += ev.delta;
           body.innerHTML = markdown(streamed);
           if (nearBottom()) scrollToBottom();
@@ -259,6 +274,7 @@ async function sendTurn(text) {
     toast(err.message);
   } finally {
     sending = false;
+    clearInterval(tick);
     $('#send').classList.remove('sending');
     syncSendState();
     try { await loadState() } catch { /* ignore */ }

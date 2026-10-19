@@ -466,3 +466,7 @@ iframe.preview { width: 100%; height: 60vh; border: 1px solid var(--line); borde
   .composer-resize { height: 17px; margin-top: -9px; }
   .composer-resize span { width: 34px; height: 3px; }
 }
+
+/* 发送回执 */
+.msg.user .time { display: inline-flex; gap: 8px; align-items: baseline; }
+.msg.user .ack { color: var(--faint); font-size: 9px; letter-spacing: 0; }
