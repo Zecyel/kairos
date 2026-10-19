@@ -427,6 +427,7 @@ function setTheme(name, persist = true) {
 /* ---------------- 移动端视口 ---------------- */
 
 function fitViewport() {
+  if (manualInputH) applyInputHeight();
   const root = document.documentElement;
   const mobile = window.matchMedia('(max-width: 820px)').matches;
   if (mobile && window.visualViewport) {
@@ -434,6 +435,92 @@ function fitViewport() {
   } else {
     root.style.removeProperty('--app-h');
   }
+}
+
+/* ---------------- 输入框高度 ---------------- */
+
+const INPUT_MIN_H = 40;
+const INPUT_AUTO_MAX = 148;
+let manualInputH = null;
+try {
+  const saved = Number(localStorage.getItem('kairos-input-h'));
+  if (saved >= INPUT_MIN_H) manualInputH = saved;
+} catch { /* ignore */ }
+
+function inputMaxH() {
+  return Math.min(Math.round(window.innerHeight * 0.5), 360);
+}
+
+function applyInputHeight() {
+  const el = $('#input');
+  if (!el) return;
+  if (manualInputH) {
+    manualInputH = Math.max(INPUT_MIN_H, Math.min(inputMaxH(), manualInputH));
+    el.style.height = `${manualInputH}px`;
+    return;
+  }
+  el.style.height = 'auto';
+  el.style.height = `${Math.min(INPUT_AUTO_MAX, Math.max(INPUT_MIN_H, el.scrollHeight))}px`;
+}
+
+function setupComposerResize() {
+  const handle = $('#composer-resize');
+  const el = $('#input');
+  if (!handle || !el) return;
+  applyInputHeight();
+
+  let startY = 0;
+  let startH = 0;
+  let dragging = false;
+
+  const onMove = (e) => {
+    if (!dragging) return;
+    e.preventDefault();
+    const next = Math.max(INPUT_MIN_H, Math.min(inputMaxH(), startH + (startY - e.clientY)));
+    manualInputH = next;
+    el.style.height = `${next}px`;
+  };
+  const onUp = () => {
+    if (!dragging) return;
+    dragging = false;
+    handle.classList.remove('dragging');
+    try { if (manualInputH) localStorage.setItem('kairos-input-h', String(manualInputH)) } catch { /* ignore */ }
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onUp);
+  };
+
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    e.preventDefault();
+    dragging = true;
+    startY = e.clientY;
+    startH = el.offsetHeight;
+    handle.classList.add('dragging');
+    handle.setPointerCapture?.(e.pointerId);
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  });
+
+  const reset = () => {
+    manualInputH = null;
+    try { localStorage.removeItem('kairos-input-h') } catch { /* ignore */ }
+    applyInputHeight();
+    toast('输入框高度已恢复自动');
+  };
+  handle.addEventListener('dblclick', reset);
+  handle.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    const cur = manualInputH || el.offsetHeight;
+    const next = Math.max(INPUT_MIN_H, Math.min(inputMaxH(), cur + (e.key === 'ArrowUp' ? 16 : -16)));
+    manualInputH = next;
+    el.style.height = `${next}px`;
+    try { localStorage.setItem('kairos-input-h', String(next)) } catch { /* ignore */ }
+  });
+
+  window.addEventListener('resize', () => { if (manualInputH) applyInputHeight(); });
 }
 
 /* ---------------- 初始化 ---------------- */
@@ -462,11 +549,10 @@ async function init() {
     sendTurn(text);
   });
   $('#input').addEventListener('input', () => {
-    const el = $('#input');
-    el.style.height = 'auto';
-    el.style.height = Math.min(148, el.scrollHeight) + 'px';
+    applyInputHeight();
     syncSendState();
   });
+  setupComposerResize();
   $('#input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
