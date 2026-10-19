@@ -22,9 +22,88 @@ function markdown(src) {
   const out = [];
   let list = null;
   const flush = () => { if (list) { out.push(`</${list}>`); list = null; } };
-  for (const line of lines) {
+
+  const isTableSep = (line) => {
     const t = line.trim();
+    if (!t.includes('|') || !t.includes('-')) return false;
+    return /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/.test(t);
+  };
+  const splitRow = (line) => {
+    let t = line.trim();
+    if (t.startsWith('|')) t = t.slice(1);
+    if (t.endsWith('|')) t = t.slice(0, -1);
+    return t.split('|').map((c) => c.trim());
+  };
+  const alignOf = (cell) => {
+    const t = cell.trim();
+    const left = t.startsWith(':');
+    const right = t.endsWith(':');
+    if (left && right) return 'center';
+    if (right) return 'right';
+    if (left) return 'left';
+    return '';
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const t = raw.trim();
+
+    // 代码块
+    if (t.startsWith('```')) {
+      flush();
+      const buf = [];
+      let j = i + 1;
+      while (j < lines.length && !lines[j].trim().startsWith('```')) { buf.push(lines[j]); j++ }
+      out.push(`<pre><code>${esc(buf.join('\n'))}</code></pre>`);
+      i = j;
+      continue;
+    }
+
+    // 表格
+    if (t.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      flush();
+      const head = splitRow(raw);
+      const aligns = splitRow(lines[i + 1]).map(alignOf);
+      const cellHtml = (tag, text, idx) => {
+        const a = aligns[idx] ? ` style="text-align:${aligns[idx]}"` : '';
+        return `<${tag}${a}>${inline(text)}</${tag}>`;
+      };
+      let rows = '';
+      let j = i + 2;
+      while (j < lines.length && lines[j].includes('|') && lines[j].trim() !== '') {
+        const cells = splitRow(lines[j]);
+        if (!cells.some((c) => c !== '')) break;
+        rows += '<tr>' + cells.map((c, k) => cellHtml('td', c, k)).join('') + '</tr>';
+        j++;
+      }
+      out.push(`<div class="table-wrap"><table><thead><tr>${head.map((c, k) => cellHtml('th', c, k)).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`);
+      i = j - 1;
+      continue;
+    }
+
+    // 引用
+    if (t.startsWith('>')) {
+      flush();
+      const buf = [];
+      let j = i;
+      while (j < lines.length && lines[j].trim().startsWith('>')) {
+        buf.push(lines[j].trim().replace(/^>\s?/, ''));
+        j++;
+      }
+      out.push(`<blockquote>${markdown(buf.join('\n'))}</blockquote>`);
+      i = j - 1;
+      continue;
+    }
+
+    // 分割线
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) {
+      flush();
+      out.push('<hr>');
+      continue;
+    }
+
     if (!t) { flush(); continue; }
+
     let m;
     if ((m = /^(#{1,4})\s+(.*)$/.exec(t))) {
       flush();
