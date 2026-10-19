@@ -1,4 +1,4 @@
-// 代谢：简报、复盘、备份、定时 tick。
+// 后台任务：简报、复盘、备份、定时 tick。
 // 目标：用户从不主动要求"总结一下"，但它每天/每周都在整理自己。
 
 import { existsSync, readdirSync, unlinkSync } from 'node:fs'
@@ -89,7 +89,7 @@ export interface BriefResult {
 
 function dailyPrompt(): string {
   return [
-    '你是 Kairos 的代谢器，负责写日简报给 zecyel 看。',
+    '你是 Kairos 的任务生成器，负责写日简报给 zecyel 看。',
     '输出单个 JSON 对象，不要代码块，不要解释。',
     '格式：{"title":"一句话标题","summary":"一到两句给手机通知栏看的摘要","body":"markdown 正文","questions":["需要 zecyel 拍板的新问题，最多 2 条，可为空"]}',
     '',
@@ -105,7 +105,7 @@ function dailyPrompt(): string {
 
 function weeklyPrompt(): string {
   return [
-    '你是 Kairos 的代谢器，负责写周复盘。读者是 zecyel，也是你自己。',
+    '你是 Kairos 的任务生成器，负责写周复盘。读者是 zecyel，也是你自己。',
     '输出单个 JSON 对象，不要代码块，不要解释。',
     '格式：{"title":"一句话标题","summary":"一到两句摘要","body":"markdown 正文","focusUpdate":"一到两句，更新我的当前焦点，可为空","questions":["需要拍板的问题，最多 3 条，可为空"]}',
     '',

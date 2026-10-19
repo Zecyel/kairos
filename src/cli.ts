@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Kairos CLI：记忆内核的唯一入口。
+// Kairos CLI：记忆层核心的唯一入口。
 
 import { chmodSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -202,7 +202,7 @@ function cmdStatus(flags: Record<string, string | boolean>): void {
   kv('git', isRepo(cfg.mind) ? (statusPorcelain(cfg.mind) ? c.yellow('有未提交变更') : c.green('clean')) : c.red('不是仓库'))
   kv('cards', `${cards.length} 张 ${c.dim([...byType].map(([t, n]) => `${t}:${n}`).join(' '))}`)
   kv('log', `${days.length} 天 / ${readEvents(cfg.mind).length} 条${last ? `，最近 ${fmtDateTime(last.ts, cfg.timezone)}` : ''}`)
-  kv('整合游标', cursor.lastTs ? `${fmtDateTime(cursor.lastTs, cfg.timezone)}（待整合 ${pending.length} 条）` : '尚未整合')
+  kv('整理游标', cursor.lastTs ? `${fmtDateTime(cursor.lastTs, cfg.timezone)}（待整理 ${pending.length} 条）` : '尚未整理')
   console.log('')
   if (flags.lint) {
     const issues = lintMind(cfg)
@@ -276,7 +276,7 @@ async function cmdAsk(flags: Record<string, string | boolean>, pos: string[]): P
   console.log(c.dim(`— ${(r.ms / 1000).toFixed(1)}s · 上下文 ${r.contextChars} 字符 · thread ${r.sessionId ?? '?'}`))
   if (flags.consolidate && llmReady(cfg)) {
     const cr = await consolidate(cfg, {})
-    if (!cr.skipped) console.log(c.dim(`— 整合：${cr.applied.length} 项变更${cr.committed ? `，提交 ${cr.committed}` : ''}`))
+    if (!cr.skipped) console.log(c.dim(`— 整理：${cr.applied.length} 项变更${cr.committed ? `，提交 ${cr.committed}` : ''}`))
   }
 }
 
@@ -284,7 +284,7 @@ async function cmdChat(flags: Record<string, string | boolean>): Promise<void> {
   const cfg = requireMind()
   const thread = loadThread(cfg)
   console.log(bold(`${cfg.name} · 对话线 ${thread.sessionId ?? '（新）'}`))
-  console.log(c.dim('输入 exit 或 Ctrl-D 结束。记忆会自动注入、自动整合。'))
+  console.log(c.dim('输入 exit 或 Ctrl-D 结束。记忆会自动注入、自动整理。'))
   console.log('')
   const rl = createInterface({ input: process.stdin, output: process.stdout })
   const prompt = (): void => {
@@ -312,16 +312,16 @@ async function cmdChat(flags: Record<string, string | boolean>): Promise<void> {
     rl.close()
   }
   if (llmReady(cfg)) {
-    console.log(c.dim('整合中…'))
+    console.log(c.dim('整理中…'))
     try {
       const cr = await consolidate(cfg, {})
       console.log(
         cr.skipped
           ? c.dim('没有新事件')
-          : c.green(`✓ 整合 ${cr.applied.length} 项变更${cr.committed ? `，提交 ${cr.committed}` : ''}`),
+          : c.green(`✓ 整理 ${cr.applied.length} 项变更${cr.committed ? `，提交 ${cr.committed}` : ''}`),
       )
     } catch (err) {
-      console.log(c.yellow(`整合失败：${(err as Error).message}`))
+      console.log(c.yellow(`整理失败：${(err as Error).message}`))
     }
   }
 }
@@ -418,7 +418,7 @@ function cmdBackup(flags: Record<string, string | boolean>): void {
 async function cmdTick(flags: Record<string, string | boolean>): Promise<void> {
   const cfg = requireMind()
   const r = await tick(cfg, { force: !!flags.force, dryRun: !!flags['dry-run'] })
-  if (!r.actions.length) console.log(c.dim('没有到期的代谢任务'))
+  if (!r.actions.length) console.log(c.dim('没有到期的后台任务任务'))
   for (const a of r.actions) console.log(`${c.green('·')} ${a}`)
 }
 
@@ -527,7 +527,7 @@ function cmdRecall(flags: Record<string, string | boolean>, pos: string[]): void
     console.log('')
   }
   if (logHits.length) {
-    console.log(c.dim('原始日志命中（尚未整合进卡片）：'))
+    console.log(c.dim('原始日志命中（尚未整理进卡片）：'))
     for (const h of logHits) {
       const who = h.event.role ?? h.event.kind
       console.log(
@@ -603,7 +603,7 @@ async function cmdConsolidate(flags: Record<string, string | boolean>): Promise<
     console.log(c.yellow(`跳过：${r.reason}`))
     return
   }
-  console.log(bold(`${dryRun ? '演练' : '整合完成'} · ${r.events} 条事件（${fmtDateTime(r.since as string, cfg.timezone)} → ${fmtDateTime(r.until as string, cfg.timezone)}）`))
+  console.log(bold(`${dryRun ? '演练' : '整理完成'} · ${r.events} 条事件（${fmtDateTime(r.since as string, cfg.timezone)} → ${fmtDateTime(r.until as string, cfg.timezone)}）`))
   for (const a of r.applied) console.log(`  ${c.green('+')} ${a}`)
   for (const w of r.warnings) console.log(`  ${c.yellow('!')} ${w}`)
   if (dryRun) {
@@ -625,7 +625,7 @@ function cmdCommit(flags: Record<string, string | boolean>, pos: string[]): void
 }
 
 function cmdHelp(): void {
-  console.log(`${bold('kairos')} ${c.dim('v' + VERSION)} — 自演化个人 agent 的记忆内核
+  console.log(`${bold('kairos')} ${c.dim('v' + VERSION)} — 自我改进个人 agent 的记忆层核心
 
 ${bold('用法')}  kairos <命令> [选项]
 
@@ -649,14 +649,14 @@ ${bold('记忆')}
   prune [--keep N] [--dry-run]  清理旧的 DSH 会话目录
   usage [--days N]             token 用量与预算
 
-${bold('代谢')}
+${bold('后台任务')}
   consolidate [--dry-run] [--all] [--max-chars N]   日志 → 卡片/纪要/git
   brief [--weekly] [--dry-run]   日简报 / 周复盘
-  backup [--keep N] [--push]     记忆与身体打 bundle，轮转保留
+  backup [--keep N] [--push]     记忆与harness 层打 bundle，轮转保留
   tick [--force] [--dry-run]     到点就跑：简报 / 复盘 / 备份
   commit [-m 说明|"说明"]    提交记忆快照
 
-${bold('自演化')}
+${bold('自我改进')}
   eval                        对当前的自己跑全套体检
   evolve [-m 说明] [--restart]  体检通过 → 提交 → 打 evolve tag →（可选）重启
   rollback <tag> --yes        回滚到某个 tag

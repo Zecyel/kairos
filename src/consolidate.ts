@@ -1,4 +1,4 @@
-// 整合：把日志归并成档案卡。写路径是整个产品的核心。
+// 整理：把日志归并成档案卡。写路径是整个产品的核心。
 
 import { join } from 'node:path'
 import type { KairosConfig } from './config.ts'
@@ -116,7 +116,7 @@ function schemaText(schema: Schema): string {
 
 function systemPrompt(): string {
   return [
-    '你是 Kairos 的记忆整合器（consolidator）。你的唯一工作：读新事件，把它们归并进已有的档案卡。',
+    '你是 Kairos 的记忆记忆整理器（consolidator）。你的唯一工作：读新事件，把它们归并进已有的档案卡。',
     '输出必须是单个 JSON 对象。不要代码块围栏，不要解释，不要多余文字。',
     '',
     '硬规则：',
@@ -131,13 +131,13 @@ function systemPrompt(): string {
     '9. 空 ops 只允许用于纯寒暄/无信息量的对话；此时 digest 仍要写。',
     '10. question 只用于「必须由 zecyel 提供事实或做取舍」的事；自己查得到、或已经决定的实现细节不要问。',
     '11. 如果同一类任务在「近况」里出现过两次以上、且步骤相似，创建或更新一张 workflow 卡：',
-    '    写清触发条件、可直接抄的命令/脚本、验证方式；不要写抽象口号。这是你长进的唯一方式。',
+    '    写清触发条件、可直接抄的命令/脚本、验证方式；不要写抽象口号。这是你改进的唯一方式。',
     '12. 如果某个 workflow 卡这次被复用并有效，update 它记一笔「复用成功」；失效则写明哪里变了。',
   ].join('\n')
 }
 
 function recentContext(cfg: KairosConfig, limit = 8): string {
-  // 纪要标题 + 摘要，帮助整合器看到"重复出现的任务类型"
+  // 纪要标题 + 摘要，帮助记忆整理器看到"重复出现的任务类型"
   const dir = join(cfg.mind, 'log', 'digests')
   if (!exists(dir)) return '（无）'
   const files = readdirSync(dir).filter((f) => f.endsWith('.md')).sort().reverse().slice(0, limit)
@@ -165,7 +165,7 @@ function userPrompt(
     '# 现有卡片（id | 状态 | 更新 | tags | 标题 — 摘要）',
     inventory,
     '',
-    '# 近况（最近几次整合纪要）',
+    '# 近况（最近几次整理纪要）',
     recent,
     '',
     `# 新事件（${range}）`,
@@ -237,7 +237,7 @@ export function applyOps(
         }
         if (findCard(cfg.mind, schema, id)) {
           const card = findCard(cfg.mind, schema, id) as Card
-          appendUpdate(card, `（整合想新建同名卡，已并入）${oneline(body, 300)}`, today)
+          appendUpdate(card, `（整理想新建同名卡，已并入）${oneline(body, 300)}`, today)
           if (!opts.dryRun) writeCard(cfg.mind, card)
           applied.push(`update ${card.type}/${card.id}（合并同名 create）`)
           continue
@@ -254,7 +254,7 @@ export function applyOps(
           links: arr(op.links),
           sources: [`log/${day}.jsonl`],
         })
-        appendUpdate(card, '整合建档', today)
+        appendUpdate(card, '整理建档', today)
         if (!opts.dryRun) {
           ensureDir(join(cfg.mind, card.path.split('/')[0]))
           writeCard(cfg.mind, card)
@@ -470,7 +470,7 @@ export async function consolidate(
   const changed = arr(digestData.changed)
   const pending = arr(digestData.pending)
   const digestText = [
-    `# 整合纪要 · ${fmtDateTime(nowIso(), cfg.timezone)}`,
+    `# 整理纪要 · ${fmtDateTime(nowIso(), cfg.timezone)}`,
     '',
     `**范围**：${range}`,
     `**摘要**：${str(digestData.summary) || '（无）'}`,
@@ -496,7 +496,7 @@ export async function consolidate(
 
   let committed: string | undefined
   if (cfg.git.autoCommit && opts.commit !== false) {
-    const title = str(digestData.title) || '整合'
+    const title = str(digestData.title) || '整理'
     const r = commitAll(
       cfg.mind,
       `consolidate: ${title} · ${outcome.applied.length} ops · ${selected.length} events`,

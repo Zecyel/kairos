@@ -1,4 +1,4 @@
-// 一个对话回合：记忆注入 → 身体执行 → 写日志。
+// 一个对话回合：记忆注入 → harness 层执行 → 写日志。
 // CLI 与 Web 共用这一层，保证"同一个人"。
 
 import type { KairosConfig } from './config.ts'

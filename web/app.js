@@ -370,7 +370,7 @@ async function uploadFiles(files) {
 // ---------- 渲染：记忆 / 待办 ----------
 
 const TYPE_LABEL = {
-  self: '心核',
+  self: '身份层',
   person: '人',
   project: '项目',
   area: '领域',
@@ -444,7 +444,7 @@ function renderQuestions(items) {
 function renderDigests(items) {
   const box = $('#digests')
   box.innerHTML = ''
-  box.appendChild(el('h3', '', '最近的整合'))
+  box.appendChild(el('h3', '', '最近的整理'))
   for (const d of items) {
     const wrap = el('div', 'digest')
     wrap.appendChild(el('div', 'h', d.title))
@@ -452,13 +452,13 @@ function renderDigests(items) {
     wrap.appendChild(el('div', 'b', d.summary || '（无摘要）'))
     box.appendChild(wrap)
   }
-  if (!items.length) box.appendChild(el('div', 's', '还没有整合过。'))
+  if (!items.length) box.appendChild(el('div', 's', '还没有整理过。'))
 }
 
 function renderStats(s) {
   const box = $('#stats')
   box.textContent = s
-    ? `外脑 ${s.cards} 张卡 · 日志 ${s.events} 条 · 待整合 ${s.pending} 条`
+    ? `记忆层 ${s.cards} 张卡 · 日志 ${s.events} 条 · 待整理 ${s.pending} 条`
     : ''
 }
 
@@ -648,7 +648,7 @@ async function init() {
     searchTimer = setTimeout(() => void doSearch(q), 220)
   })
 
-  // 空闲时刷新（看新的待办/整合）
+  // 空闲时刷新（看新的待办/整理）
   setInterval(() => {
     if (!state.busy && document.visibilityState === 'visible') void refresh()
   }, 15000)

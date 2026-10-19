@@ -1,4 +1,4 @@
-// 身体：把一回合交给 DSH 执行。
+// harness 层：把一回合交给 DSH 执行。
 // M1 用 headless + --session-id 实现「一段永远连续的对话」。
 // 以后换成常驻 SDK/ACP 进程时，只改这一层。
 
@@ -197,7 +197,7 @@ export function nativeImageMime(path: string): string | null {
   return SDK_IMAGE_MIME[extname(path).toLowerCase()] ?? null
 }
 
-/** 组装注入给身体的上下文：记忆 + 附件说明 + 用户这句话。 */
+/** 组装注入给harness 层的上下文：记忆 + 附件说明 + 用户这句话。 */
 export function composePrompt(
   contextText: string,
   userText: string,
@@ -217,7 +217,7 @@ export function composePrompt(
     })
     .join('\n\n')
   return [
-    '以下是你此刻能想起来的记忆（来自你的外脑 mind/，不是用户说的）：',
+    '以下是你此刻能想起来的记忆（来自你的记忆层 mind/，不是用户说的）：',
     '',
     contextText.trim(),
     '',
@@ -231,7 +231,7 @@ export function composePrompt(
   ].join('\n')
 }
 
-// ---------- 常驻 SDK 身体 ----------
+// ---------- 常驻 SDK harness 层 ----------
 
 let sdkSingleton: SdkBody | null = null
 
@@ -247,7 +247,7 @@ export async function shutdownBody(): Promise<void> {
   await b.stop()
 }
 
-/** 跑一个回合：记忆注入 → 身体（SDK 常驻 / headless）→ 返回回答。 */
+/** 跑一个回合：记忆注入 → harness 层（SDK 常驻 / headless）→ 返回回答。 */
 export async function takeTurn(
   cfg: KairosConfig,
   userText: string,

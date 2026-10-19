@@ -1,4 +1,4 @@
-# Kairos 外脑的类型系统。
+# Kairos 记忆层的类型系统。
 # 类型是数据，不是代码：可以演化。每次改动在 log/migrations/ 留一条 migration note，
 # 然后 kairos index + git commit。
 
@@ -9,7 +9,7 @@ types:
   self:
     dir: self
     cardinality: one
-    description: 心核。身份、语气、焦点、教训。人格相关，改动要谨慎。
+    description: 身份层。身份、语气、焦点、教训。人格相关，改动要谨慎。
     template: [身份, 关系, 当前焦点]
   person:
     dir: people
@@ -52,6 +52,6 @@ types:
     description: 可复用的流程。触发、步骤、验证、结果。
     template: [触发, 步骤, 验证, 结果]
 
-# 整合器永远不许改的文件（只有 zecyel 能改）。
+# 记忆整理器永远不许改的文件（只有 zecyel 能改）。
 protected:
-  - self/constitution.md
+  - self/rules.md

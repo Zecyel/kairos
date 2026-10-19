@@ -1,4 +1,4 @@
-// 自演化闸门：变异 → 自测 → 晋升 → 打标 → 可回滚。
+// 自我改进闸门：变异 → 自测 → 晋升 → 打标 → 可回滚。
 // 约定（见 docs/00 C11）：测试通过即自动生效，不需要逐次问 zecyel。
 
 import { spawnSync } from 'node:child_process'
@@ -75,17 +75,17 @@ export function runEvals(cfg: KairosConfig): EvalReport {
     steps.push({ name: '记忆体检', ok: false, detail: (err as Error).message })
   }
 
-  // 3. 外脑可读
+  // 3. 记忆层可读
   try {
     const schema = loadSchema(cfg.mind)
     const cards = scanCards(cfg.mind, schema)
     steps.push({
-      name: '外脑可读',
+      name: '记忆层可读',
       ok: true,
       detail: `${cards.length} 张卡 / ${Object.keys(schema.types).length} 个类型`,
     })
   } catch (err) {
-    steps.push({ name: '外脑可读', ok: false, detail: (err as Error).message })
+    steps.push({ name: '记忆层可读', ok: false, detail: (err as Error).message })
   }
 
   // 4. CLI 可启动
@@ -99,9 +99,9 @@ export function runEvals(cfg: KairosConfig): EvalReport {
     detail: short(cli.status === 0 ? (cli.stdout ?? '').trim() : (cli.stderr ?? '')),
   })
 
-  // 5. 身体仓状态
+  // 5. 产品仓状态
   steps.push({
-    name: '身体仓',
+    name: '产品仓',
     ok: isRepo(cfg.repo),
     detail: isRepo(cfg.repo) ? cfg.repo : '不是 git 仓库',
   })
@@ -155,7 +155,7 @@ export interface RollbackResult {
 /** 回滚到某个 evolve/checkpoint tag（或任意 commit）。 */
 export function rollback(cfg: KairosConfig, ref: string, opts: { restart?: boolean; yes?: boolean } = {}): RollbackResult {
   if (!opts.yes) return { ok: false, detail: '需要 --yes 确认（会 git reset --hard）' }
-  if (!isRepo(cfg.repo)) return { ok: false, detail: '身体仓不是 git 仓库' }
+  if (!isRepo(cfg.repo)) return { ok: false, detail: '产品仓不是 git 仓库' }
   const verify = git(cfg.repo, ['rev-parse', '--verify', `${ref}^{commit}`])
   if (!verify.ok) return { ok: false, detail: `找不到 ${ref}` }
   const r = git(cfg.repo, ['reset', '--hard', ref], false)

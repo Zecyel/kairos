@@ -31,7 +31,7 @@ export interface GitConfig {
 export interface KairosConfig {
   name: string
   home: string
-  /** 身体仓（本仓库）路径 */
+  /** 产品仓（本仓库）路径 */
   repo: string
   mind: string
   workspace: string
@@ -41,7 +41,7 @@ export interface KairosConfig {
   vault: string
   timezone: string
   contextBudgetChars: number
-  /** 身体适配器：sdk（常驻、原生图片）或 headless（每回合起进程，兜底） */
+  /** harness 层适配器：sdk（常驻、原生图片）或 headless（每回合起进程，兜底） */
   body: 'sdk' | 'headless'
   llm: LlmConfig
   budget: BudgetConfig

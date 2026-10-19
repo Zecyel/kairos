@@ -1,5 +1,5 @@
 // 结构性召回 → 拼装给模型的常驻上下文。
-// 顺序即优先级：心核 → 相关 → 最近 → 待问答 → 地图。
+// 顺序即优先级：身份层 → 相关 → 最近 → 待问答 → 地图。
 
 import { join } from 'node:path'
 import type { KairosConfig } from './config.ts'
@@ -47,7 +47,7 @@ export function buildContext(cfg: KairosConfig, opts: ContextOptions = {}): Cont
   push('你是谁', selfBody(cfg, schema, 'identity'), 1600)
   push('说话方式', selfBody(cfg, schema, 'voice'), 500)
   push('当前焦点', selfBody(cfg, schema, 'focus'), 900)
-  push('不可违反（宪法）', selfBody(cfg, schema, 'constitution'), 1100)
+  push('不可违反（规则）', selfBody(cfg, schema, 'rules'), 1100)
 
   const metasAll = scanCards(cfg.mind, schema).map(cardMeta)
   const reusable = metasAll.filter((m) => (m.type === 'workflow' || m.type === 'tool') && m.status === 'active')
@@ -103,7 +103,7 @@ export function buildContext(cfg: KairosConfig, opts: ContextOptions = {}): Cont
     const lines = [...byType.entries()].map(([type, ids]) =>
       `- ${type}（${ids.length}）：${truncate(ids.join(', '), 300)}`,
     )
-    push('外脑地图', lines.join('\n'), 1200)
+    push('记忆层地图', lines.join('\n'), 1200)
   }
 
   const text = parts.join('\n\n')

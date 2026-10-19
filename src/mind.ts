@@ -1,4 +1,4 @@
-// 外脑核心：卡片读写、扫描、索引、检索。
+// 记忆层核心：卡片读写、扫描、索引、检索。
 
 import { join } from 'node:path'
 import yaml from 'js-yaml'
@@ -301,7 +301,7 @@ export function rebuildIndexes(mind: string, schema: Schema): { cards: CardMeta[
   }
 
   const root: string[] = [
-    `# ${schema.name ?? '外脑'} · 外脑索引`,
+    `# ${schema.name ?? '记忆层'} · 记忆层索引`,
     '',
     `<!-- 自动生成，勿手改。共 ${metas.length} 张卡。重建：kairos index -->`,
     '',

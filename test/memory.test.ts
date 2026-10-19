@@ -1,4 +1,4 @@
-// Kairos 记忆内核测试。运行：npm test
+// Kairos 记忆层核心测试。运行：npm test
 // 只用临时目录，不触碰真实实例。
 
 import { test } from 'node:test'
@@ -199,15 +199,15 @@ test('applyOps 拒绝越界与受保护目标', () => {
     const cfg = initInstance(home)
     const schema = loadSchema(cfg.mind)
     const outcome = applyOps(cfg, schema, [
-      { op: 'update', id: 'constitution', append: '我要改宪法' },
+      { op: 'update', id: 'rules', append: '我要改规则' },
       { op: 'create', id: 'Bad_ID', type: 'note', title: 'x', body: 'x' },
       { op: 'create', id: 'no-such-type', type: 'nope', title: 'x', body: 'x' },
     ])
     assert.equal(outcome.applied.length, 0)
     assert.ok(outcome.warnings.length >= 2)
-    const constitution = findCard(cfg.mind, schema, 'constitution')
-    assert.ok(constitution)
-    assert.ok(!constitution.body.includes('我要改宪法'))
+    const rules = findCard(cfg.mind, schema, 'rules')
+    assert.ok(rules)
+    assert.ok(!rules.body.includes('我要改规则'))
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
@@ -310,7 +310,7 @@ test('原生图片与附件 prompt 组装', () => {
   assert.match(native, /可复用的流程与工具/)
 })
 
-test('context 受预算约束且包含心核', () => {
+test('context 受预算约束且包含身份层', () => {
   const home = tempHome()
   try {
     const cfg = initInstance(home)

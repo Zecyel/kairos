@@ -135,7 +135,7 @@ function recentDigests(n = 3): Array<{ name: string; at: string; title: string; 
     const text = readText(join(dir, name)) ?? ''
     const title = /^#\s+(.*)$/m.exec(text)?.[1]?.trim() ?? name
     const summary = /\*\*摘要\*\*：\s*(.*)/.exec(text)?.[1]?.trim() ?? ''
-    const at = /^#\s+整合纪要\s*·\s*(.*)$/m.exec(text)?.[1]?.trim() ?? ''
+    const at = /^#\s+整理纪要\s*·\s*(.*)$/m.exec(text)?.[1]?.trim() ?? ''
     return { name, at, title, summary: truncate(summary, 240) }
   })
 }
@@ -275,7 +275,7 @@ async function handleTurn(req: IncomingMessage, res: ServerResponse): Promise<vo
       },
       onTool: (call) => write({ type: 'tool', text: toolSummary(call) }),
     })
-    // SDK 身体不逐段产出文本：整段补发一次
+    // SDK harness 层不逐段产出文本：整段补发一次
     if (r.reply && streamed === 0) write({ type: 'text', delta: r.reply })
     write({
       type: 'done',
@@ -484,7 +484,7 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(`workspace: ${cfg.workspace}`)
 })
 
-// 代谢：空闲时定期把积压的日志整合掉（不依赖用户操作）
+// 后台任务：空闲时定期把积压的日志整理掉（不依赖用户操作）
 setInterval(() => {
   const cursor = readCursor(cfg)
   const pending = cursor.lastTs ? readEvents(cfg.mind, { sinceTs: cursor.lastTs }).length : readEvents(cfg.mind).length

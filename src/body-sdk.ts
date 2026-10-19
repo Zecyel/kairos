@@ -1,4 +1,4 @@
-// 身体（SDK 模式）：常驻 dsh --profile sdk，JSON-RPC over stdio。
+// harness 层（SDK 模式）：常驻 dsh --profile sdk，JSON-RPC over stdio。
 // 比 headless 快（进程常驻），并且支持原生图片块（SdkEncodedImageBlock）。
 
 import { spawn } from 'node:child_process'
