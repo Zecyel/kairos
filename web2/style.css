@@ -367,3 +367,11 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+/* 演示标记：避免把写死的数据误认为真实状态 */
+.demo-flag {
+  font-size: 10.5px; font-family: var(--mono); color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: 999px; padding: 2px 9px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
