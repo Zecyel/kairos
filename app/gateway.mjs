@@ -397,6 +397,8 @@ async function handle(req, res) {
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' })
     const write = (obj) => { if (!res.writableEnded && !res.destroyed) { try { res.write(JSON.stringify(obj) + '\n') } catch { /* ignore */ } } }
     write({ type: 'start' })
+    // 长任务期间发心跳，避免 Cloudflare / 代理在 ~100s 无字节时掐断连接
+    const heartbeat = setInterval(() => write({ type: 'ping' }), 15000)
     const t0 = Date.now()
     try {
       const r = await session.prompt(text)
@@ -406,6 +408,7 @@ async function handle(req, res) {
     } catch (err) {
       write({ type: 'error', message: err.message })
     } finally {
+      clearInterval(heartbeat)
       busy = false
       busySince = 0
       if (!res.destroyed) { try { res.end() } catch { /* ignore */ } }

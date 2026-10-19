@@ -299,6 +299,7 @@ function applyBusyState() {
   if (state.session?.busy) {
     startReplyTicker();
     ensurePendingBubble();
+    resetPoll();
     return;
   }
   stopReplyTicker();
@@ -394,10 +395,14 @@ async function sendTurn(text) {
   } finally {
     sending = false;
     $('#send').classList.remove('sending');
-    state.session = { ...(state.session || {}), busy: false, busySince: null };
-    applyBusyState();
     syncSendState();
-    try { await loadState() } catch { /* ignore */ }
+    let synced = false;
+    try { await loadState(); synced = true } catch { /* ignore */ }
+    if (!synced) {
+      state.session = { ...(state.session || {}), busy: false, busySince: null };
+      applyBusyState();
+      toast('连接中断，稍后会自动重试');
+    }
   }
 }
 
@@ -661,6 +666,7 @@ function setupComposerResize() {
 /* ---------------- 轮询 ---------------- */
 
 let pollTimer = null;
+function resetPoll() { if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } schedulePoll(); }
 function schedulePoll() {
   if (pollTimer) return;
   const delay = state.session?.busy ? 3000 : 15000;
