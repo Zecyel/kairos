@@ -1,5 +1,6 @@
-/* Kairos UI 演示：三套配色 + 三栏/单列响应式。
-   数据全部是演示数据，用于确认视觉与结构；之后接 dsh session API 时替换数据源即可。 */
+/* Kairos UI 演示：5 套深色配色 + 三栏/单列响应式。
+   对话区只有人说的话；工具调用、思考过程不进主视图。
+   数据为演示数据，之后替换成 dsh session API。 */
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -70,53 +71,38 @@ const TASKS = [
 ];
 
 const MESSAGES = [
-  { type: 'sep', text: '2026-10-19 · 主线' },
+  { type: 'sep', text: '10 月 19 日' },
   {
     type: 'assistant',
     time: '09:30',
-    html: `<p>早上好。今天的日简报已经写了：</p>
+    html: `<p>早上好。今天的日简报写好了。</p>
 <div class="brief">
   <div class="brief-title">记忆层重写完成，v1 进入退役倒计时</div>
   <div class="brief-sum">旧卡片归档、新记忆层跑通、kairos-host 独立在 4181。今天要做的是界面。</div>
 </div>
-<p>两件待确认：旧 v1 什么时候停；桌面端右栏要不要常驻。</p>`,
+<p>两件待确认：旧 v1 什么时候停；桌面右栏要不要常驻。</p>`,
   },
-  {
-    type: 'user',
-    time: '09:41',
-    text: '旧卡片直接全删，没关系。先给 kairos.zecyel.xyz 做设计，给几套 demo。',
-  },
+  { type: 'user', time: '09:41', text: '旧卡片直接全删，没关系。先给 kairos.zecyel.xyz 做设计，给几套 demo。' },
   {
     type: 'assistant',
     time: '09:42',
-    tools: [
-      { name: 'bash', cmd: 'rg -l "constitution|外脑" memory/ | head', ms: '0.1s', result: 'memory/INDEX.md\nmemory/people/zecyel.md' },
-      { name: 'read', cmd: 'memory/self/rules.md', ms: '0.0s', result: '1: # 规则\n2: \n3: 1. 用户权威…' },
-      { name: 'write', cmd: 'memory/INDEX.md', ms: '0.0s', result: 'updated 3 entries' },
-    ],
-    html: `<p>删之前先确认了一件事：<code>rules.md</code> 不在删除范围里，它是规则，不是记忆。旧卡片和 <code>_index/</code> 会一起清掉，记忆层只保留人、项目、规则三份文件。</p>
-<p>设计这边按方向 C 做了三套配色，同一套结构：</p>
+    html: `<p>删之前确认了一件事：<code>rules.md</code> 不在删除范围里，它是规则，不是记忆。旧卡片和 <code>_index/</code> 会一起清掉，记忆层只保留人、项目、规则三份文件。</p>
+<p>设计按方向 C 做了几套深色配色，同一套结构：</p>
 <ul>
-  <li><strong>墨</strong>：暖白底、赭色强调，读长文舒服；</li>
-  <li><strong>石墨</strong>：深色中性，适合晚上；</li>
-  <li><strong>板岩</strong>：冷灰底、蓝色强调，信息密度最高。</li>
+  <li><strong>石墨</strong>：中性深灰 + 琥珀，最稳；</li>
+  <li><strong>曜石</strong>：近黑 + 金色，对比最强；</li>
+  <li><strong>深褐</strong>：暖褐底 + 赭红，偏纸墨；</li>
+  <li><strong>板岩</strong>：冷蓝灰 + 天蓝，偏工具；</li>
+  <li><strong>苔原</strong>：墨绿 + 灰绿，最安静。</li>
 </ul>
-<p>桌面是左（导航与索引）/ 中（主线）/ 右（上下文）三栏，手机收成单列加底部页签。右上角的方块可以切配色。</p>`,
+<p>桌面是左（导航与索引）/ 中（主线）/ 右（上下文）三栏，手机收成单列加底部页签。左下角色块切配色。</p>`,
   },
-  {
-    type: 'user',
-    time: '09:45',
-    text: '先就这样，不用插件。把设计挂上去我看。',
-  },
+  { type: 'user', time: '09:45', text: '先就这样，不用插件。把设计挂上去我看。' },
   {
     type: 'assistant',
     time: '09:46',
-    tools: [
-      { name: 'bash', cmd: 'cp -r web2/* /srv/kairos-web/', ms: '0.1s', result: 'ok' },
-      { name: 'bash', cmd: 'nginx -t && nginx -s reload', ms: '0.2s', result: 'syntax is ok' },
-    ],
-    html: `<p>已经挂到 <code>kairos.zecyel.xyz</code> 了。左侧底部三个色块切换方案；旧的 v1 界面暂时留在 <code>/app/</code>，对比用。</p>
-<p>你看完告诉我用哪套，我就把它接到 4181 的真实会话上。</p>`,
+    html: `<p>已经挂到 <code>kairos.zecyel.xyz</code> 了。这次对话区只留对话本身，工具调用和中间过程都不显示；配色给了五套深色，左下角切换。</p>
+<p>旧的 v1 界面暂时留在 <code>/app/</code>，对比用。你看完告诉我用哪套，我就把它接到 4181 的真实会话上。</p>`,
   },
 ];
 
@@ -168,8 +154,6 @@ function markdown(src) {
 
 /* ---------------- 渲染：对话 ---------------- */
 
-let contentHtml = '';
-
 function renderMessages() {
   const box = $('#messages');
   box.innerHTML = '';
@@ -184,27 +168,10 @@ function renderMessages() {
     const wrap = document.createElement('div');
     wrap.className = `msg ${m.type}`;
 
-    const who = document.createElement('div');
-    who.className = 'who';
-    who.innerHTML = `<span>${m.type === 'user' ? '你' : 'Kairos'}</span><time>${m.time}</time>`;
-    wrap.appendChild(who);
-
-    if (m.tools) {
-      const tools = document.createElement('div');
-      tools.className = 'tools';
-      for (const t of m.tools) {
-        const row = document.createElement('div');
-        row.className = 'tool';
-        row.innerHTML = `<span class="arrow">›</span><span class="name">${esc(t.name)}</span><span class="cmd">${esc(t.cmd)}</span><span class="ms">${esc(t.ms)}</span>`;
-        const res = document.createElement('div');
-        res.className = 'tool-result';
-        res.textContent = t.result;
-        row.addEventListener('click', () => row.classList.toggle('open'));
-        tools.appendChild(row);
-        tools.appendChild(res);
-      }
-      wrap.appendChild(tools);
-    }
+    const time = document.createElement('div');
+    time.className = 'time';
+    time.textContent = m.time;
+    wrap.appendChild(time);
 
     const body = document.createElement('div');
     body.className = 'body';
@@ -213,8 +180,8 @@ function renderMessages() {
     wrap.appendChild(body);
     box.appendChild(wrap);
   }
-  contentHtml = box.innerHTML;
-  box.scrollTop = box.scrollHeight;
+  const view = $('#view-chat');
+  view.scrollTop = view.scrollHeight;
 }
 
 /* ---------------- 渲染：记忆 / 产物 / 任务 ---------------- */
@@ -319,7 +286,7 @@ function openArtifact(a) {
   } else if (a.kind === 'HTML') {
     content.innerHTML = `<div class="fake-html">Kairos 已上线<div style="font-family:var(--sans);font-size:11px;color:#7d7a74;margin-top:8px">artifacts/hello.html</div></div>`;
   } else {
-    content.innerHTML = `<pre># 2026-10-19 记忆统计\n\n- self      5\n- entity    7\n- event     2\n- workflow  2\n- 最近整合：2026-10-19 09:12 +08:00\n- 缓存命中：99.2%</pre>`;
+    content.innerHTML = `<pre># 2026-10-19 记忆统计\n\n- self      5\n- entity    7\n- event     2\n- workflow  2\n- 最近整理：2026-10-19 09:12 +08:00\n- 缓存命中：99.2%</pre>`;
   }
   $('#modal').classList.remove('hidden');
 }
@@ -332,21 +299,24 @@ function switchView(name) {
   }
   $$('#nav .nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
   $$('#mobile-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
-  if (window.matchMedia('(max-width: 820px)').matches) {
-    window.scrollTo(0, 0);
-  }
 }
 
 /* ---------------- 主题 ---------------- */
 
-const THEMES = ['ink', 'graphite', 'slate'];
+const THEME_COLOR = {
+  graphite: '#121316',
+  obsidian: '#08080a',
+  umber: '#171310',
+  slate: '#0f1419',
+  moss: '#101412',
+};
 
 function setTheme(name, persist = true) {
+  if (!THEME_COLOR[name]) name = 'graphite';
   document.documentElement.dataset.theme = name;
   $$('.swatch').forEach((b) => b.classList.toggle('active', b.dataset.themeSet === name));
-  const meta = { ink: '#f6f5f2', graphite: '#121316', slate: '#f3f5f7' };
   const tag = document.querySelector('meta[name="theme-color"]');
-  if (tag) tag.setAttribute('content', meta[name] || meta.ink);
+  if (tag) tag.setAttribute('content', THEME_COLOR[name]);
   if (persist) localStorage.setItem('kairos-theme', name);
 }
 
@@ -361,7 +331,7 @@ function init() {
   renderTasks();
   renderPanelMemory();
 
-  setTheme(localStorage.getItem('kairos-theme') || 'ink', false);
+  setTheme(localStorage.getItem('kairos-theme') || 'graphite', false);
 
   $$('#nav .nav-item').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
   $$('#mobile-tabs button').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
@@ -390,11 +360,6 @@ function init() {
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') $('#modal').classList.add('hidden'); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#modal').classList.add('hidden'); });
 
-  $('#rail-toggle').addEventListener('click', () => {
-    switchView('memory');
-  });
-
-  // 状态数字的小幅波动，让演示看起来是活的
   setInterval(() => {
     const c = (99 + Math.random()).toFixed(1);
     $('#stat-cache').textContent = `${c}%`;
