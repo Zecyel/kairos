@@ -262,6 +262,57 @@ function setSession(live) {
   $('#state-dot').className = `dot ${live ? 'live' : 'off'}`;
 }
 
+/* ---------------- 回复中状态（刷新可恢复） ---------------- */
+
+let replyTicker = null;
+
+function pendingBubble() { return $('#messages .msg.pending'); }
+
+function ensurePendingBubble() {
+  if (!state.session?.busy || pendingBubble()) return;
+  const history = state.transcript || [];
+  if (!history.length || history[history.length - 1].role !== 'user') return;
+  const holder = document.createElement('div');
+  holder.className = 'msg assistant pending';
+  holder.innerHTML = '<div class="time">回复中</div><div class="body"><span class="typing"><i></i><i></i><i></i></span></div>';
+  $('#messages').appendChild(holder);
+  if (nearBottom()) scrollToBottom();
+}
+
+function startReplyTicker() {
+  if (replyTicker) return;
+  const since = Number(state.session?.busySince) || Date.now();
+  const tick = () => {
+    if (!state.session?.busy) { stopReplyTicker(); return; }
+    const sec = Math.max(0, Math.round((Date.now() - since) / 1000));
+    $('#session-state').textContent = `回复中 · ${sec}s`;
+  };
+  tick();
+  replyTicker = setInterval(tick, 1000);
+}
+
+function stopReplyTicker() {
+  if (replyTicker) { clearInterval(replyTicker); replyTicker = null; }
+}
+
+function applyBusyState() {
+  if (state.session?.busy) {
+    startReplyTicker();
+    ensurePendingBubble();
+    return;
+  }
+  stopReplyTicker();
+  setSession(true);
+  pendingBubble()?.remove();
+  const history = state.transcript || [];
+  if (history.length && history[history.length - 1].role === 'user' && !$('#messages .no-reply')) {
+    const holder = document.createElement('div');
+    holder.className = 'msg assistant no-reply';
+    holder.innerHTML = '<div class="body"><span class="error">这条消息没有收到回复，可能中途断开了。等一下可以重发。</span></div>';
+    $('#messages').appendChild(holder);
+  }
+}
+
 async function loadState() {
   const res = await api('api/state');
   state = await res.json();
@@ -272,7 +323,7 @@ async function loadState() {
   renderArtifacts();
   renderTasks();
   renderPanelMemory();
-  setSession(true);
+  applyBusyState();
   const note = $('#panel-note');
   if (note) note.textContent = `会话 ${state.session?.turns || 0} 轮 · 记忆 ${state.memory.length} 条`;
   const st = $('#stat-turns'); if (st) st.textContent = `${state.session?.turns || 0} 轮`;
@@ -292,25 +343,13 @@ async function sendTurn(text) {
   sending = true;
   $('#send').classList.add('sending');
   syncSendState();
-  $('#session-state').textContent = '回复中…';
 
   const userMsg = { ts: new Date().toISOString(), role: 'user', text, pending: true };
   state.transcript.push(userMsg);
+  state.session = { ...(state.session || {}), busy: true, busySince: Date.now() };
   renderMessages(true);
   renderCounts();
-
-  const t0 = Date.now();
-  const tick = setInterval(() => {
-    if (!sending) return;
-    $('#session-state').textContent = `回复中 · ${Math.round((Date.now() - t0) / 1000)}s`;
-  }, 1000);
-
-  const holder = document.createElement('div');
-  holder.className = 'msg assistant';
-  holder.innerHTML = `<div class="time">${fmtTime(new Date())}</div><div class="body"><span class="typing"><i></i><i></i><i></i></span></div>`;
-  $('#messages').appendChild(holder);
-  scrollToBottom();
-  const body = holder.querySelector('.body');
+  applyBusyState();
 
   let streamed = '';
   try {
@@ -332,32 +371,33 @@ async function sendTurn(text) {
         if (!line.trim()) continue;
         let ev;
         try { ev = JSON.parse(line) } catch { continue }
+        const body = pendingBubble()?.querySelector('.body');
         if (ev.type === 'start') {
           userMsg.pending = false;
           const lastAck = [...document.querySelectorAll('#messages .msg.user .ack')].pop();
           if (lastAck) lastAck.textContent = '已收到';
         } else if (ev.type === 'text' && ev.delta) {
           streamed += ev.delta;
-          body.innerHTML = markdown(streamed);
+          if (body) body.innerHTML = markdown(streamed);
           if (nearBottom()) scrollToBottom();
         } else if (ev.type === 'error') {
-          body.innerHTML = `<span class="error">${esc(ev.message)}</span>`;
-        } else if (ev.type === 'done') {
-          /* 完成时间不打断界面 */
+          if (body) body.innerHTML = `<span class="error">${esc(ev.message)}</span>`;
+          toast(ev.message);
         }
       }
     }
     if (streamed) state.transcript.push({ ts: new Date().toISOString(), role: 'kairos', text: streamed });
   } catch (err) {
-    body.innerHTML = `<span class="error">${esc(err.message)}</span>`;
+    const body = pendingBubble()?.querySelector('.body');
+    if (body) body.innerHTML = `<span class="error">${esc(err.message)}</span>`;
     toast(err.message);
   } finally {
     sending = false;
-    clearInterval(tick);
     $('#send').classList.remove('sending');
+    state.session = { ...(state.session || {}), busy: false, busySince: null };
+    applyBusyState();
     syncSendState();
     try { await loadState() } catch { /* ignore */ }
-    setSession(true);
   }
 }
 
@@ -618,6 +658,21 @@ function setupComposerResize() {
   window.addEventListener('resize', () => { if (manualInputH) applyInputHeight(); });
 }
 
+/* ---------------- 轮询 ---------------- */
+
+let pollTimer = null;
+function schedulePoll() {
+  if (pollTimer) return;
+  const delay = state.session?.busy ? 3000 : 15000;
+  pollTimer = setTimeout(async () => {
+    pollTimer = null;
+    if (!sending && !document.hidden) {
+      try { await loadState() } catch { /* ignore */ }
+    }
+    schedulePoll();
+  }, delay);
+}
+
 /* ---------------- 初始化 ---------------- */
 
 async function init() {
@@ -669,10 +724,7 @@ async function init() {
   }
   syncSendState();
 
-  setInterval(() => {
-    if (sending || document.hidden) return;
-    loadState().catch(() => {});
-  }, 15000);
+  schedulePoll();
 }
 
 init();

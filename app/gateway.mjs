@@ -336,6 +336,7 @@ class SdkSession {
 
 const session = new SdkSession()
 let busy = false
+let busySince = 0
 
 // ---------- 路由 ----------
 function statePayload() {
@@ -345,7 +346,7 @@ function statePayload() {
   const transcript = readTranscript(100)
   return {
     name: 'Kairos',
-    session: { turns: transcript.filter((e) => e.role === 'user').length, live: !!session.child },
+    session: { turns: transcript.filter((e) => e.role === 'user').length, live: !!session.child, busy, busySince: busy ? busySince : null },
     counts: { memory: memory.length, artifacts: artifacts.length, skills: skills.length, tasks: 0 },
     memory,
     skills,
@@ -391,6 +392,7 @@ async function handle(req, res) {
     if (!text) return json(res, 400, { error: '空消息' })
 
     busy = true
+    busySince = Date.now()
     appendTranscript({ ts: new Date().toISOString(), role: 'user', text })
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' })
     const write = (obj) => { if (!res.writableEnded && !res.destroyed) { try { res.write(JSON.stringify(obj) + '\n') } catch { /* ignore */ } } }
@@ -405,6 +407,7 @@ async function handle(req, res) {
       write({ type: 'error', message: err.message })
     } finally {
       busy = false
+      busySince = 0
       if (!res.destroyed) { try { res.end() } catch { /* ignore */ } }
     }
     return
@@ -427,5 +430,20 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(`DSH_HOME: ${DSH_HOME}`)
 })
 
-process.on('SIGTERM', () => { session.stop(); server.close(() => process.exit(0)) })
-process.on('SIGINT', () => { session.stop(); server.close(() => process.exit(0)) })
+// 优雅退出：有正在跑的 turn 就等它跑完（最多 120s），避免重启打断回复
+let shuttingDown = false
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+async function gracefulShutdown(signal) {
+  if (shuttingDown) return
+  shuttingDown = true
+  console.log(`[gateway] ${signal}: draining…`)
+  const closed = new Promise((res) => server.close(() => res()))
+  const deadline = Date.now() + 120000
+  while (busy && Date.now() < deadline) await sleep(500)
+  await Promise.race([closed, sleep(3000)])
+  session.stop()
+  await sleep(300)
+  process.exit(0)
+}
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'))
+process.on('SIGINT', () => gracefulShutdown('SIGINT'))

@@ -485,3 +485,7 @@ iframe.preview { width: 100%; height: 60vh; border: 1px solid var(--line); borde
   .body table { font-size: 12px; }
   .body th, .body td { padding: 6px 8px; }
 }
+
+/* 回复中气泡与断线提示 */
+.msg.pending .time { color: var(--faint); }
+.msg.no-reply { margin-top: -10px; }
