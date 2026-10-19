@@ -9,7 +9,7 @@ agent 循环、工具、会话、压缩、子 agent、缓存都由 dsh 提供；
 
 - **v1 已退役**（2026-10-19）：旧网关、定时任务、旧记忆全部下线，`/app/` 已重定向到新页面。
 - **v2 harness 在跑**：`DSH_HOME=/root/.kairos/dsh`，`kairos-host.service`（127.0.0.1:4181）；记忆层已重置为空（只留规则与技能约定）。
-- **界面**：`https://kairos.zecyel.xyz` 目前是设计样张（静态、演示数据），尚未接真实会话。
+- **界面**：`https://kairos.zecyel.xyz` 已接真实会话（`kairos-gateway`，同源 `/api`）；记忆/产物来自真实 workspace。
 
 ## 术语
 

@@ -1,0 +1,431 @@
+// Kairos 前端网关（独立进程，非 dsh 插件）
+// - 常驻一个 dsh SDK 会话（dsh --profile sdk，JSON-RPC over stdio）
+// - 给前端提供同源 /api：state / history / turn / memory / artifacts / file
+// - 记忆、技能、AGENTS.md 都在 workspace + DSH_HOME 里，由 dsh 自己读写
+
+import { spawn } from 'node:child_process'
+import { createServer } from 'node:http'
+import { readFileSync, existsSync, readdirSync, statSync, appendFileSync, mkdirSync } from 'node:fs'
+import { join, resolve, relative, extname, dirname } from 'node:path'
+import { createInterface } from 'node:readline'
+import yaml from 'js-yaml'
+
+const HOME = '/root'
+const WORKSPACE = '/root/.kairos/workspace'
+const DSH_HOME = '/root/.kairos/dsh'
+const PORT = Number(process.env.KAIROS_GATEWAY_PORT || 4180)
+const STATE_DIR = join(WORKSPACE, 'state')
+const TRANSCRIPT = join(STATE_DIR, 'chat.jsonl')
+const VAULT = '/root/.kairos/vault/secrets.env'
+
+// ---------- 基础 ----------
+function readKey() {
+  const text = readFileSync(VAULT, 'utf8')
+  const m = /^DEEPSEEK_API_KEY=(.*)$/m.exec(text)
+  return m ? m[1].trim() : process.env.DEEPSEEK_API_KEY || ''
+}
+
+function json(res, status, value) {
+  const body = JSON.stringify(value)
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+  res.end(body)
+}
+
+function readBody(req, limit = 4 * 1024 * 1024) {
+  return new Promise((resolvePromise, reject) => {
+    const chunks = []
+    let size = 0
+    req.on('data', (c) => {
+      size += c.length
+      if (size > limit) { reject(new Error('too large')); req.destroy(); return }
+      chunks.push(c)
+    })
+    req.on('end', () => resolvePromise(Buffer.concat(chunks)))
+    req.on('error', reject)
+  })
+}
+
+const MIME = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+  '.gif': 'image/gif', '.html': 'text/html; charset=utf-8', '.md': 'text/markdown; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8', '.json': 'application/json; charset=utf-8',
+  '.pdf': 'application/pdf', '.svg': 'image/svg+xml',
+}
+
+function parseDoc(text) {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text)
+  if (!m) return { data: {}, body: text }
+  try {
+    const d = yaml.load(m[1])
+    return { data: d && typeof d === 'object' ? d : {}, body: text.slice(m[0].length) }
+  } catch {
+    return { data: {}, body: text.slice(m[0].length) }
+  }
+}
+
+function shortDate(value) {
+  if (!value) return ''
+  if (value instanceof Date) return value.toISOString().slice(0, 10)
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value))
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : String(value).slice(0, 10)
+}
+
+function firstLine(body) {
+  for (const raw of body.split('\n')) {
+    const t = raw.trim()
+    if (!t || t.startsWith('#') || t.startsWith('>') || t.startsWith('<!--')) continue
+    return t.replace(/^[-*]\s+/, '').replace(/\*\*/g, '').replace(/`/g, '')
+  }
+  return ''
+}
+
+// ---------- 数据读取 ----------
+function listMemoryFiles() {
+  const out = []
+  const walk = (dir) => {
+    let entries
+    try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue
+      const full = join(dir, e.name)
+      if (e.isDirectory()) { walk(full); continue }
+      if (!e.isFile() || !e.name.endsWith('.md')) continue
+      if (e.name === 'INDEX.md' || e.name === '_about.md') continue
+      const text = readFileSync(full, 'utf8')
+      const { data, body } = parseDoc(text)
+      const rel = relative(join(WORKSPACE, 'memory'), full).split('\\').join('/')
+      out.push({
+        path: `memory/${rel}`,
+        dir: rel.split('/')[0],
+        title: String(data.title || e.name.replace(/\.md$/, '')),
+        summary: String(data.summary || firstLine(body) || '（无摘要）'),
+        updated: shortDate(data.updated) || new Date(statSync(full).mtimeMs).toISOString().slice(0, 10),
+        status: String(data.status || 'active'),
+        body,
+      })
+    }
+  }
+  walk(join(WORKSPACE, 'memory'))
+  return out.filter((f) => f.status !== 'archived' && f.status !== 'superseded')
+}
+
+function listSkills() {
+  const root = join(WORKSPACE, 'skills')
+  if (!existsSync(root)) return []
+  return readdirSync(root, { withFileTypes: true })
+    .filter((e) => e.isDirectory())
+    .map((e) => {
+      const p = join(root, e.name, 'SKILL.md')
+      if (!existsSync(p)) return null
+      const { data } = parseDoc(readFileSync(p, 'utf8'))
+      return { name: String(data.name || e.name), description: String(data.description || ''), whenToUse: String(data.whenToUse || '') }
+    })
+    .filter(Boolean)
+}
+
+function artifactKind(name) {
+  const ext = extname(name).toLowerCase()
+  if (['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'].includes(ext)) return 'image'
+  if (['.html', '.htm'].includes(ext)) return 'html'
+  if (['.md', '.markdown'].includes(ext)) return 'markdown'
+  if (['.txt', '.json', '.csv', '.log', '.yaml', '.yml'].includes(ext)) return 'text'
+  if (ext === '.pdf') return 'pdf'
+  return 'file'
+}
+
+function listArtifacts(limit = 40) {
+  const out = []
+  for (const root of ['artifacts', 'uploads']) {
+    const base = join(WORKSPACE, root)
+    if (!existsSync(base)) continue
+    const walk = (dir, depth) => {
+      if (depth > 3) return
+      let entries
+      try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
+      for (const e of entries) {
+        if (e.name.startsWith('.')) continue
+        const full = join(dir, e.name)
+        if (e.isDirectory()) { walk(full, depth + 1); continue }
+        if (!e.isFile()) continue
+        const rel = relative(WORKSPACE, full).split('\\').join('/')
+        out.push({
+          path: rel,
+          name: e.name,
+          kind: artifactKind(e.name),
+          size: statSync(full).size,
+          updated: new Date(statSync(full).mtimeMs).toISOString().slice(0, 10),
+          url: `api/file?path=${encodeURIComponent(rel)}`,
+        })
+      }
+    }
+    walk(base, 0)
+  }
+  return out.sort((a, b) => (a.updated < b.updated ? 1 : -1)).slice(0, limit)
+}
+
+function readTranscript(limit = 200) {
+  if (!existsSync(TRANSCRIPT)) return []
+  const lines = readFileSync(TRANSCRIPT, 'utf8').split('\n').filter(Boolean).slice(-limit)
+  const out = []
+  for (const line of lines) {
+    try { out.push(JSON.parse(line)) } catch { /* ignore */ }
+  }
+  return out
+}
+
+function appendTranscript(entry) {
+  mkdirSync(STATE_DIR, { recursive: true })
+  appendFileSync(TRANSCRIPT, JSON.stringify(entry) + '\n', 'utf8')
+}
+
+// ---------- SDK 会话 ----------
+class SdkSession {
+  constructor() {
+    this.child = null
+    this.rl = null
+    this.pending = new Map()
+    this.nextId = 1
+    this.ready = false
+    this.starting = null
+    this.live = null
+    this.liveDone = false
+    this.sessionId = null
+    this.stderr = ''
+  }
+
+  bin() { return join('/root/revolutional-deepseek/node_modules/.bin/dsh') }
+
+  ensure() {
+    if (this.ready && this.child) return Promise.resolve()
+    if (this.starting) return this.starting
+    this.starting = this.start()
+    return this.starting.finally(() => { this.starting = null })
+  }
+
+  async start() {
+    const child = spawn(this.bin(), ['--profile', 'sdk'], {
+      cwd: WORKSPACE,
+      env: {
+        ...process.env,
+        HOME,
+        DSH_HOME,
+        DSH_PERMISSION_MODE: 'danger-full-access',
+        DEEPSEEK_API_KEY: readKey(),
+        PATH: '/root/.nvm/versions/node/v24.22.0/bin:' + (process.env.PATH || ''),
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    this.child = child
+    this.stderr = ''
+    child.stderr.on('data', (c) => { this.stderr += c.toString(); if (this.stderr.length > 20000) this.stderr = this.stderr.slice(-20000) })
+    this.rl = createInterface({ input: child.stdout })
+    this.rl.on('line', (line) => this.handleLine(line))
+    child.on('exit', () => {
+      this.child = null
+      this.ready = false
+      const err = new Error(`SDK 进程退出：${this.stderr.slice(-400)}`)
+      for (const [, p] of this.pending) p.reject(err)
+      this.pending.clear()
+      if (this.live) { this.live.reject(err); this.live = null }
+      this.rl?.close()
+      this.rl = null
+    })
+
+    this.sessionId = `kairos-${Date.now().toString(36)}`
+    await this.request('initialize', {
+      cwd: WORKSPACE,
+      provider: 'deepseek-official',
+      model: 'deepseek-flash',
+      maxTokens: 16000,
+    }, 60000)
+    this.ready = true
+  }
+
+  request(method, params, timeoutMs = 300000) {
+    const child = this.child
+    if (!child) return Promise.reject(new Error('SDK 未启动'))
+    const id = this.nextId++
+    return new Promise((resolvePromise, reject) => {
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`${method} 超时`)) }, timeoutMs)
+      this.pending.set(id, {
+        resolve: (v) => { clearTimeout(timer); resolvePromise(v) },
+        reject: (e) => { clearTimeout(timer); reject(e) },
+      })
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+    })
+  }
+
+  handleLine(line) {
+    const text = line.trim()
+    if (!text) return
+    let msg
+    try { msg = JSON.parse(text) } catch { return }
+    if (msg.id !== undefined && msg.method === undefined) {
+      const p = this.pending.get(Number(msg.id))
+      if (!p) return
+      this.pending.delete(Number(msg.id))
+      if (msg.error) p.reject(new Error(JSON.stringify(msg.error).slice(0, 400)))
+      else p.resolve(msg.result)
+      return
+    }
+    if (msg.method === 'session.status') {
+      const s = msg.params || {}
+      if (s.status === 'idle' && this.liveDone) this.settle(150)
+      return
+    }
+    if (msg.method !== 'session.event') return
+    const ev = (msg.params || {}).event
+    const live = this.live
+    if (!live || !ev) return
+    const type = ev.type || ''
+    if (type === 'turn/end') {
+      if (!this.liveDone) this.deadline = Date.now() + 3000
+      const reason = (ev.data || {}).reason || {}
+      live.endReason = String(reason.kind || 'completed')
+      this.liveDone = true
+      this.settle(250)
+      return
+    }
+    if (type !== 'assistant/message') return
+    const data = ev.data || {}
+    const content = (data.message || {}).content || []
+    const textParts = content.filter((b) => b.type === 'text' && typeof b.text === 'string').map((b) => b.text)
+    const stepText = textParts.join('\n').trim()
+    if (stepText) live.texts.push(stepText)
+    if (data.usage && typeof data.usage === 'object') live.usage = data.usage
+  }
+
+  settle(delay) {
+    if (!this.live || !this.liveDone) return
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = setTimeout(() => {
+      const live = this.live
+      if (!live || !this.liveDone) return
+      const hasText = live.texts.length > 0
+      if (!hasText && Date.now() < (this.deadline || 0)) { this.settle(200); return }
+      this.live = null
+      this.liveDone = false
+      this.timer = null
+      const text = live.texts.join('\n\n').trim() ||
+        (live.endReason && live.endReason !== 'completed' ? `（这一轮没有产出：${live.endReason}）` : '')
+      live.resolve({ text, usage: live.usage, endReason: live.endReason })
+    }, delay)
+  }
+
+  async prompt(text) {
+    await this.ensure()
+    const done = new Promise((resolvePromise, reject) => {
+      this.live = { resolve: resolvePromise, reject, texts: [], usage: null, endReason: null }
+      this.liveDone = false
+      this.deadline = 0
+    })
+    done.catch(() => {})
+    await this.request('session/prompt', {
+      sessionId: this.sessionId,
+      contentBlocks: [{ type: 'text', text }],
+    })
+    return done
+  }
+
+  stop() {
+    if (!this.child) return
+    this.request('shutdown', {}, 2000).catch(() => {})
+    setTimeout(() => { if (this.child) this.child.kill('SIGTERM') }, 500)
+  }
+}
+
+const session = new SdkSession()
+let busy = false
+
+// ---------- 路由 ----------
+function statePayload() {
+  const memory = listMemoryFiles()
+  const artifacts = listArtifacts()
+  const skills = listSkills()
+  const transcript = readTranscript(100)
+  return {
+    name: 'Kairos',
+    session: { turns: transcript.filter((e) => e.role === 'user').length, live: !!session.child },
+    counts: { memory: memory.length, artifacts: artifacts.length, skills: skills.length, tasks: 0 },
+    memory,
+    skills,
+    artifacts,
+    tasks: [],
+    transcript,
+  }
+}
+
+async function handle(req, res) {
+  const url = new URL(req.url || '/', 'http://localhost')
+  const path = url.pathname
+
+  if (path === '/api/health') return json(res, 200, { ok: true, live: !!session.child })
+  if (path === '/api/state') return json(res, 200, statePayload())
+  if (path === '/api/history') return json(res, 200, { transcript: readTranscript(100) })
+
+  if (path === '/api/memory') {
+    const rel = String(url.searchParams.get('path') || '')
+    const abs = resolve(WORKSPACE, rel)
+    if (!abs.startsWith(resolve(WORKSPACE, 'memory') + '/') || !existsSync(abs) || !statSync(abs).isFile()) {
+      return json(res, 404, { error: 'not found' })
+    }
+    const { data, body } = parseDoc(readFileSync(abs, 'utf8'))
+    return json(res, 200, { path: rel, title: String(data.title || ''), updated: String(data.updated || ''), body })
+  }
+
+  if (path === '/api/file') {
+    const rel = String(url.searchParams.get('path') || '')
+    const abs = resolve(WORKSPACE, rel)
+    if (!abs.startsWith(resolve(WORKSPACE) + '/') || !existsSync(abs) || !statSync(abs).isFile()) {
+      return json(res, 404, { error: 'not found' })
+    }
+    res.writeHead(200, { 'Content-Type': MIME[extname(abs).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'private, max-age=60' })
+    return res.end(readFileSync(abs))
+  }
+
+  if (path === '/api/turn' && req.method === 'POST') {
+    if (busy) return json(res, 409, { error: '上一条还在处理' })
+    let payload
+    try { payload = JSON.parse((await readBody(req)).toString('utf8')) } catch { return json(res, 400, { error: 'bad request' }) }
+    const text = String(payload.text || '').trim()
+    if (!text) return json(res, 400, { error: '空消息' })
+
+    busy = true
+    appendTranscript({ ts: new Date().toISOString(), role: 'user', text })
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' })
+    const write = (obj) => { if (!res.writableEnded && !res.destroyed) { try { res.write(JSON.stringify(obj) + '\n') } catch { /* ignore */ } } }
+    write({ type: 'start' })
+    const t0 = Date.now()
+    try {
+      const r = await session.prompt(text)
+      write({ type: 'text', delta: r.text })
+      appendTranscript({ ts: new Date().toISOString(), role: 'kairos', text: r.text })
+      write({ type: 'done', ms: Date.now() - t0, usage: r.usage || null })
+    } catch (err) {
+      write({ type: 'error', message: err.message })
+    } finally {
+      busy = false
+      if (!res.destroyed) { try { res.end() } catch { /* ignore */ } }
+    }
+    return
+  }
+
+  json(res, 404, { error: 'not found' })
+}
+
+const server = createServer((req, res) => {
+  handle(req, res).catch((err) => {
+    console.error('[gateway]', err)
+    if (!res.headersSent) json(res, 500, { error: err.message })
+    else { try { res.end() } catch { /* ignore */ } }
+  })
+})
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`Kairos gateway ← http://127.0.0.1:${PORT}`)
+  console.log(`workspace: ${WORKSPACE}`)
+  console.log(`DSH_HOME: ${DSH_HOME}`)
+})
+
+process.on('SIGTERM', () => { session.stop(); server.close(() => process.exit(0)) })
+process.on('SIGINT', () => { session.stop(); server.close(() => process.exit(0)) })

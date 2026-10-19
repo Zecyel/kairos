@@ -1,124 +1,20 @@
-/* Kairos UI 演示：5 套深色配色 + 三栏/单列响应式。
-   对话区只有人说的话；工具调用、思考过程不进主视图。
-   数据为演示数据，之后替换成 dsh session API。 */
+/* Kairos 前端：真实数据，通过同源 /api 调本地网关。
+   对话、记忆、产物都来自运行中的 dsh 会话与 workspace；没有演示数据。 */
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
-/* ---------------- 演示数据 ---------------- */
-
-const MEMORY = [
-  {
-    path: 'memory/people/zecyel.md',
-    key: 'people',
-    title: 'zecyel',
-    updated: '10-19',
-    body: `# zecyel
-
-- Kairos 的创建者与唯一用户，GitHub 账号 \`Zecyel\`。
-- 沟通语言：中文；地点：上海。
-- 偏好：直接、具体、不奉承；不要自造类比术语。
-- 允许在可信环境里直接动手，但对外动作、花钱、删数据要先问。
-
-## 待确认
-
-- 长期的工作/研究安排，等他来说明，不猜。`,
-  },
-  {
-    path: 'memory/projects/kairos.md',
-    key: 'project',
-    title: 'Kairos',
-    updated: '10-19',
-    body: `# Kairos
-
-长期运行的个人 agent。一条持续会话、一份文件记忆、可扩展技能、自己的界面。
-
-## 架构（2026-10-19）
-
-- harness 层直接用 dsh；不再自研 agent 循环、会话、压缩。
-- 记忆层：\`AGENTS.md\` + \`memory/\` + \`skills/\`。
-- 界面：独立前端过渡，桌面三栏、移动单列。
-- 任务层：dsh schedule 投递到主会话。`,
-  },
-  {
-    path: 'memory/self/rules.md',
-    key: 'rules',
-    title: '规则（只读）',
-    updated: '10-19',
-    body: `# 规则
-
-1. 用户权威：zecyel 的决定高于我的判断。
-2. 密钥只存 vault，不写入记忆、日志、代码。
-3. 对外动作、花钱、删数据之前先问。
-4. 记忆诚实：不编造，不确定标"待确认"。
-5. 不删数据：废弃内容标 superseded。
-6. 改自己之前留回滚点。`,
-  },
-];
-
-const ARTIFACTS = [
-  { kind: 'HTML', name: 'hello.html', path: 'artifacts/hello.html', size: '919 B', at: '10-18 22:15' },
-  { kind: 'MD', name: '2026-10-19-mind-stats.md', path: 'artifacts/reports/', size: '2.1 KB', at: '10-19 09:12' },
-  { kind: 'PNG', name: 'red.png', path: 'uploads/', size: '221 B', at: '10-18 22:10' },
-  { kind: 'MD', name: 'brief-2026-10-19.md', path: 'memory/notes/briefs/', size: '1.4 KB', at: '10-19 09:30' },
-];
-
-const TASKS = [
-  { name: '日简报', cron: '每天 09:30', next: '明天 09:30', state: 'active' },
-  { name: '记忆整理', cron: '每天 22:30', next: '今晚 22:30', state: 'active' },
-  { name: '周复盘', cron: '周日 20:00', next: '周日 20:00', state: 'active' },
-  { name: '备份', cron: '每天 03:00', next: '明天 03:00', state: 'active' },
-];
-
-const MESSAGES = [
-  { type: 'sep', text: '10 月 19 日' },
-  {
-    type: 'assistant',
-    time: '09:30',
-    html: `<p>早上好。今天的日简报写好了。</p>
-<div class="brief">
-  <div class="brief-title">记忆层重写完成，v1 进入退役倒计时</div>
-  <div class="brief-sum">旧卡片归档、新记忆层跑通、kairos-host 独立在 4181。今天要做的是界面。</div>
-</div>
-<p>两件待确认：旧 v1 什么时候停；桌面右栏要不要常驻。</p>`,
-  },
-  { type: 'user', time: '09:41', text: '旧卡片直接全删，没关系。先给 kairos.zecyel.xyz 做设计，给几套 demo。' },
-  {
-    type: 'assistant',
-    time: '09:42',
-    html: `<p>删之前确认了一件事：<code>rules.md</code> 不在删除范围里，它是规则，不是记忆。旧卡片和 <code>_index/</code> 会一起清掉，记忆层只保留人、项目、规则三份文件。</p>
-<p>设计按方向 C 做了几套深色配色，同一套结构：</p>
-<ul>
-  <li><strong>石墨</strong>：中性深灰 + 琥珀，最稳；</li>
-  <li><strong>曜石</strong>：近黑 + 金色，对比最强；</li>
-  <li><strong>深褐</strong>：暖褐底 + 赭红，偏纸墨；</li>
-  <li><strong>板岩</strong>：冷蓝灰 + 天蓝，偏工具；</li>
-  <li><strong>苔原</strong>：墨绿 + 灰绿，最安静。</li>
-</ul>
-<p>桌面是左（导航与索引）/ 中（主线）/ 右（上下文）三栏，手机收成单列加底部页签。左下角色块切配色。</p>`,
-  },
-  { type: 'user', time: '09:45', text: '先就这样，不用插件。把设计挂上去我看。' },
-  {
-    type: 'assistant',
-    time: '09:46',
-    html: `<p>已经挂到 <code>kairos.zecyel.xyz</code> 了。这次对话区只留对话本身，工具调用和中间过程都不显示；配色给了五套深色，左下角切换。</p>
-<p>旧的 v1 界面暂时留在 <code>/app/</code>，对比用。你看完告诉我用哪套，我就把它接到 4181 的真实会话上。</p>`,
-  },
-];
+let state = { memory: [], artifacts: [], tasks: [], transcript: [], skills: [], counts: {}, session: {} };
+let selectedMemory = null;
+let sending = false;
 
 /* ---------------- 工具 ---------------- */
 
-function esc(s) {
-  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-function inline(s) {
-  let out = esc(s);
-  out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
-  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
-  return out;
-}
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const inline = (s) => esc(s)
+  .replace(/`([^`]+)`/g, '<code>$1</code>')
+  .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+  .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
 
 function markdown(src) {
   const lines = String(src).split('\n');
@@ -131,8 +27,7 @@ function markdown(src) {
     let m;
     if ((m = /^(#{1,4})\s+(.*)$/.exec(t))) {
       flush();
-      const lvl = Math.min(4, m[1].length + 1);
-      out.push(`<h${lvl}>${inline(m[2])}</h${lvl}>`);
+      out.push(`<h${Math.min(4, m[1].length + 1)}>${inline(m[2])}</h${Math.min(4, m[1].length + 1)}>`);
       continue;
     }
     if ((m = /^[-*]\s+(.*)$/.exec(t))) {
@@ -152,13 +47,48 @@ function markdown(src) {
   return out.join('');
 }
 
-/* ---------------- 渲染：对话 ---------------- */
+function fmtTime(ts) {
+  try { return new Date(ts).toTimeString().slice(0, 5) } catch { return '' }
+}
+
+async function api(path, options) {
+  const res = await fetch(path, { credentials: 'same-origin', ...options });
+  if (!res.ok) throw new Error((await res.text()).slice(0, 200));
+  return res;
+}
+
+/* ---------------- 导航计数 ---------------- */
+
+const NAV_KEYS = { chat: 'turns', memory: 'memory', artifacts: 'artifacts', tasks: 'tasks' };
+
+function renderCounts() {
+  for (const btn of $$('#nav .nav-item')) {
+    const key = NAV_KEYS[btn.dataset.view];
+    let value = 0;
+    if (key === 'turns') value = state.transcript.filter((e) => e.role === 'user').length;
+    else value = Number(state.counts[key] || 0);
+    let em = btn.querySelector('em');
+    if (!em) { em = document.createElement('em'); btn.appendChild(em); }
+    em.textContent = value;
+  }
+}
+
+/* ---------------- 对话 ---------------- */
 
 function renderMessages() {
   const box = $('#messages');
   box.innerHTML = '';
-  for (const m of MESSAGES) {
-    if (m.type === 'sep') {
+  const history = state.transcript || [];
+  if (!history.length) {
+    box.innerHTML = `<div class="empty-state">
+      <h2>还没有对话</h2>
+      <p>说第一句话，Kairos 会从零开始记住你。</p>
+      <p class="hint">会话持久 · 记忆写在 memory/ 文件里 · 不靠向量库</p>
+    </div>`;
+    return;
+  }
+  for (const m of history) {
+    if (m.role === 'system') {
       const d = document.createElement('div');
       d.className = 'sep';
       d.textContent = m.text;
@@ -166,58 +96,164 @@ function renderMessages() {
       continue;
     }
     const wrap = document.createElement('div');
-    wrap.className = `msg ${m.type}`;
-
+    wrap.className = `msg ${m.role === 'user' ? 'user' : 'assistant'}`;
     const time = document.createElement('div');
     time.className = 'time';
-    time.textContent = m.time;
+    time.textContent = fmtTime(m.ts);
     wrap.appendChild(time);
-
     const body = document.createElement('div');
     body.className = 'body';
-    if (m.type === 'user') body.textContent = m.text;
-    else body.innerHTML = m.html || markdown(m.text);
+    if (m.role === 'user') body.textContent = m.text;
+    else body.innerHTML = markdown(m.text);
     wrap.appendChild(body);
     box.appendChild(wrap);
   }
+  scrollToBottom();
+}
+
+function scrollToBottom() {
   const view = $('#view-chat');
   view.scrollTop = view.scrollHeight;
 }
 
-/* ---------------- 渲染：记忆 / 产物 / 任务 ---------------- */
+function setSession(live) {
+  $('#session-state').textContent = live ? '在线' : '待唤醒';
+  $('#state-dot').className = `dot ${live ? 'live' : 'off'}`;
+}
+
+async function loadState() {
+  const res = await api('api/state');
+  state = await res.json();
+  renderCounts();
+  renderMessages();
+  renderRailMemory();
+  renderMemoryList();
+  renderArtifacts();
+  renderTasks();
+  renderPanelMemory();
+  setSession(!!state.session?.live);
+  const note = $('#panel-note');
+  if (note) note.textContent = `会话 ${state.session?.turns || 0} 轮 · 记忆 ${state.memory.length} 条`;
+}
+
+/* ---------------- 发送 ---------------- */
+
+async function sendTurn(text) {
+  if (sending) return;
+  sending = true;
+  $('#status-line').classList.remove('hidden');
+  $('#status-line').textContent = '正在回复…';
+  $('#send').disabled = true;
+
+  // 乐观插入用户消息
+  state.transcript.push({ ts: new Date().toISOString(), role: 'user', text });
+  renderMessages();
+  renderCounts();
+
+  const holder = document.createElement('div');
+  holder.className = 'msg assistant';
+  holder.innerHTML = `<div class="time">${fmtTime(new Date())}</div><div class="body"><span class="typing"><i></i><i></i><i></i></span></div>`;
+  $('#messages').appendChild(holder);
+  scrollToBottom();
+  const body = holder.querySelector('.body');
+
+  let streamed = '';
+  try {
+    const res = await api('api/turn', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let ev;
+        try { ev = JSON.parse(line) } catch { continue }
+        if (ev.type === 'text' && ev.delta) {
+          streamed += ev.delta;
+          body.innerHTML = markdown(streamed);
+          scrollToBottom();
+        } else if (ev.type === 'error') {
+          body.innerHTML = `<span class="error">${esc(ev.message)}</span>`;
+        } else if (ev.type === 'done') {
+          $('#status-line').textContent = `完成 · ${(ev.ms / 1000).toFixed(1)}s`;
+        }
+      }
+    }
+    if (streamed) state.transcript.push({ ts: new Date().toISOString(), role: 'kairos', text: streamed });
+  } catch (err) {
+    body.innerHTML = `<span class="error">${esc(err.message)}</span>`;
+  } finally {
+    sending = false;
+    $('#send').disabled = false;
+    setTimeout(() => $('#status-line').classList.add('hidden'), 1200);
+    try { await loadState() } catch { /* ignore */ }
+    setSession(true);
+  }
+}
+
+/* ---------------- 记忆 ---------------- */
 
 function renderRailMemory() {
   const ul = $('#rail-memory');
   ul.innerHTML = '';
-  for (const f of MEMORY) {
+  if (!state.memory.length) {
+    ul.innerHTML = '<li><span class="v" style="color:var(--faint)">（空）</span></li>';
+    return;
+  }
+  for (const f of state.memory) {
     const li = document.createElement('li');
-    li.innerHTML = `<span class="k">${f.key}</span><span class="v">${esc(f.title)}</span>`;
+    li.innerHTML = `<span class="k">${esc(f.dir)}</span><span class="v">${esc(f.title)}</span>`;
     li.addEventListener('click', () => { switchView('memory'); selectMemory(f.path); });
     ul.appendChild(li);
   }
 }
 
-let selectedMemory = MEMORY[0].path;
-
 function renderMemoryList() {
   const box = $('#memory-list');
   box.innerHTML = '';
-  for (const f of MEMORY) {
+  if (!state.memory.length) {
+    box.innerHTML = '<div class="split-item"><div class="t" style="color:var(--faint)">还没有记忆</div><div class="p">对话里出现的事实会自动写到这里</div></div>';
+    $('#memory-preview').innerHTML = '';
+    return;
+  }
+  for (const f of state.memory) {
     const item = document.createElement('div');
     item.className = `split-item${f.path === selectedMemory ? ' active' : ''}`;
-    item.innerHTML = `<div class="t">${esc(f.title)}</div><div class="p">${esc(f.path)}</div>`;
+    item.innerHTML = `<div class="t">${esc(f.title)}</div><div class="p">${esc(f.path)} · ${esc(f.updated)}</div>`;
     item.addEventListener('click', () => selectMemory(f.path));
     box.appendChild(item);
   }
+  if (!selectedMemory || !state.memory.some((f) => f.path === selectedMemory)) {
+    selectedMemory = state.memory[0].path;
+  }
+  selectMemory(selectedMemory);
 }
 
-function selectMemory(path) {
+async function selectMemory(path) {
   selectedMemory = path;
-  const f = MEMORY.find((x) => x.path === path);
-  if (!f) return;
-  $('#memory-preview').innerHTML = `<div class="meta">${esc(f.path)} · 更新 ${f.updated}</div>${markdown(f.body)}`;
-  renderMemoryList();
+  for (const item of $$('#memory-list .split-item')) {
+    const p = item.querySelector('.p')?.textContent || '';
+    item.classList.toggle('active', p.startsWith(path));
+  }
+  try {
+    const res = await api(`api/memory?path=${encodeURIComponent(path)}`);
+    const data = await res.json();
+    $('#memory-preview').innerHTML = `<div class="meta">${esc(data.path)} · 更新 ${esc(data.updated)}</div>${markdown(data.body)}`;
+  } catch {
+    $('#memory-preview').innerHTML = '<div class="meta">读取失败</div>';
+  }
 }
+
+/* ---------------- 产物 / 任务 ---------------- */
 
 function artifactRow(a, compact) {
   const row = document.createElement('div');
@@ -228,7 +264,7 @@ function artifactRow(a, compact) {
       <span class="row-title">${esc(a.name)}</span>
       ${compact ? '' : `<span class="row-sub">${esc(a.path)}</span>`}
     </span>
-    <span class="row-side">${compact ? esc(a.at.split(' ')[0]) : esc(a.size)}</span>`;
+    <span class="row-side">${compact ? esc(a.updated.slice(5)) : (a.size > 1024 ? (a.size / 1024).toFixed(1) + ' KB' : a.size + ' B')}</span>`;
   row.addEventListener('click', () => openArtifact(a));
   return row;
 }
@@ -236,62 +272,61 @@ function artifactRow(a, compact) {
 function renderArtifacts() {
   const rows = $('#artifact-rows');
   rows.innerHTML = '';
-  for (const a of ARTIFACTS) rows.appendChild(artifactRow(a, false));
+  if (!state.artifacts.length) {
+    rows.innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">还没有产物</span></span></div>';
+  } else {
+    for (const a of state.artifacts) rows.appendChild(artifactRow(a, false));
+  }
   const panel = $('#panel-artifacts');
   panel.innerHTML = '';
-  for (const a of ARTIFACTS.slice(0, 3)) panel.appendChild(artifactRow(a, true));
-}
-
-function taskRow(t, compact) {
-  const row = document.createElement('div');
-  row.className = 'row';
-  row.innerHTML = `
-    <span class="row-kind">${t.state === 'active' ? 'ON' : 'OFF'}</span>
-    <span class="row-main">
-      <span class="row-title">${esc(t.name)}</span>
-      <span class="row-sub">${esc(t.cron)}</span>
-    </span>
-    <span class="row-side">${esc(compact ? t.next.replace('明天 ', '').replace('今晚 ', '') : t.next)}</span>`;
-  return row;
+  for (const a of state.artifacts.slice(0, 3)) panel.appendChild(artifactRow(a, true));
+  if (!state.artifacts.length) panel.innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">空</span></span></div>';
 }
 
 function renderTasks() {
   const rows = $('#task-rows');
-  rows.innerHTML = '';
-  for (const t of TASKS) rows.appendChild(taskRow(t, false));
-  const panel = $('#panel-tasks');
-  panel.innerHTML = '';
-  for (const t of TASKS.slice(0, 3)) panel.appendChild(taskRow(t, true));
+  rows.innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">还没有启用定时任务</span><span class="row-sub">日简报 / 记忆整理 / 周复盘，接 schedule 后出现在这里</span></span></div>';
+  $('#panel-tasks').innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">未启用</span></span></div>';
 }
 
 function renderPanelMemory() {
   const box = $('#panel-memory');
   box.innerHTML = '';
-  for (const f of MEMORY) {
+  if (!state.memory.length) {
+    box.innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">空</span></span></div>';
+    return;
+  }
+  for (const f of state.memory.slice(0, 4)) {
     const row = document.createElement('div');
     row.className = 'row';
-    row.innerHTML = `<span class="row-kind">${f.key}</span><span class="row-main"><span class="row-title">${esc(f.title)}</span></span>`;
+    row.innerHTML = `<span class="row-kind">${esc(f.dir)}</span><span class="row-main"><span class="row-title">${esc(f.title)}</span></span>`;
     row.addEventListener('click', () => { switchView('memory'); selectMemory(f.path); });
     box.appendChild(row);
   }
 }
 
-/* ---------------- 弹层 ---------------- */
-
 function openArtifact(a) {
-  $('#modal-title').textContent = a.path + a.name;
+  $('#modal-title').textContent = a.path;
   const content = $('#modal-content');
-  if (a.kind === 'PNG') {
-    content.innerHTML = `<div class="fake-html" style="background:#dc2828;color:#fff">96 × 96 · #DC2828</div>`;
-  } else if (a.kind === 'HTML') {
-    content.innerHTML = `<div class="fake-html">Kairos 已上线<div style="font-family:var(--sans);font-size:11px;color:#7d7a74;margin-top:8px">artifacts/hello.html</div></div>`;
-  } else {
-    content.innerHTML = `<pre># 2026-10-19 记忆统计\n\n- self      5\n- entity    7\n- event     2\n- workflow  2\n- 最近整理：2026-10-19 09:12 +08:00\n- 缓存命中：99.2%</pre>`;
-  }
+  content.innerHTML = '<div class="hint">加载中…</div>';
   $('#modal').classList.remove('hidden');
+  if (a.kind === 'image') {
+    content.innerHTML = `<img src="${a.url}" alt="${esc(a.name)}">`;
+  } else if (a.kind === 'html') {
+    content.innerHTML = `<iframe class="preview" src="${a.url}" sandbox="allow-scripts"></iframe>`;
+  } else if (a.kind === 'text' || a.kind === 'markdown') {
+    fetch(a.url, { credentials: 'same-origin' })
+      .then((r) => r.text())
+      .then((t) => { content.innerHTML = `<pre>${esc(t.slice(0, 20000))}</pre>` })
+      .catch(() => { content.innerHTML = '<div class="hint">读取失败</div>' });
+  } else if (a.kind === 'pdf') {
+    content.innerHTML = `<iframe class="preview" src="${a.url}"></iframe>`;
+  } else {
+    content.innerHTML = `<pre>${esc(a.name)} · ${a.size} B</pre>`;
+  }
 }
 
-/* ---------------- 视图切换 ---------------- */
+/* ---------------- 视图 / 主题 ---------------- */
 
 function switchView(name) {
   for (const v of ['chat', 'memory', 'artifacts', 'tasks']) {
@@ -301,15 +336,7 @@ function switchView(name) {
   $$('#mobile-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
 }
 
-/* ---------------- 主题 ---------------- */
-
-const THEME_COLOR = {
-  graphite: '#121316',
-  obsidian: '#08080a',
-  umber: '#171310',
-  slate: '#0f1419',
-  moss: '#101412',
-};
+const THEME_COLOR = { graphite: '#121316', obsidian: '#08080a', umber: '#171310', slate: '#0f1419', moss: '#101412' };
 
 function setTheme(name, persist = true) {
   if (!THEME_COLOR[name]) name = 'graphite';
@@ -322,15 +349,7 @@ function setTheme(name, persist = true) {
 
 /* ---------------- 初始化 ---------------- */
 
-function init() {
-  renderMessages();
-  renderRailMemory();
-  renderMemoryList();
-  selectMemory(MEMORY[0].path);
-  renderArtifacts();
-  renderTasks();
-  renderPanelMemory();
-
+async function init() {
   setTheme(localStorage.getItem('kairos-theme') || 'graphite', false);
 
   $$('#nav .nav-item').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
@@ -340,9 +359,11 @@ function init() {
   $('#composer').addEventListener('submit', (e) => {
     e.preventDefault();
     const input = $('#input');
-    if (!input.value.trim()) return;
+    const text = input.value.trim();
+    if (!text || sending) return;
     input.value = '';
     input.style.height = 'auto';
+    sendTurn(text);
   });
   $('#input').addEventListener('input', () => {
     const el = $('#input');
@@ -360,12 +381,11 @@ function init() {
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') $('#modal').classList.add('hidden'); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#modal').classList.add('hidden'); });
 
-  setInterval(() => {
-    const c = (99 + Math.random()).toFixed(1);
-    $('#stat-cache').textContent = `${c}%`;
-    const t = (31 + Math.random() * 0.6).toFixed(1);
-    $('#stat-tokens').textContent = `${t}k`;
-  }, 5000);
+  try { await loadState() } catch (err) {
+    setSession(false);
+    $('#messages').innerHTML = `<div class="empty-state"><h2>连不上 Kairos</h2><p>${esc(err.message)}</p><p class="hint">检查 kairos-gateway 是否在跑</p></div>`;
+  }
+  setInterval(() => { if (!sending) loadState().catch(() => {}) }, 15000);
 }
 
 init();

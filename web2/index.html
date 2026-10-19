@@ -51,7 +51,7 @@
             <div class="thread-meta">持续会话 · 未压缩</div>
           </div>
           <div class="topbar-right">
-            <span class="demo-flag">演示数据 · 真实会话未接入</span>
+            <span class="dot" id="state-dot"></span><span class="topbar-state" id="session-state">连接中</span>
           </div>
         </div>
       </header>
@@ -89,6 +89,7 @@
         </div>
       </section>
 
+      <div class="status-line hidden" id="status-line">正在回复…</div>
       <form class="composer" id="composer">
         <div class="composer-inner">
           <button type="button" class="icon-btn attach" id="attach" aria-label="附件">+</button>
@@ -115,7 +116,7 @@
           <div class="label">任务</div>
           <div class="rows" id="panel-tasks"></div>
         </div>
-        <div class="panel-note">设计样张 · 对话/记忆/产物均为演示数据</div>
+        <div class="panel-note" id="panel-note">Kairos · 独立前端</div>
       </div>
     </aside>
   </div>
