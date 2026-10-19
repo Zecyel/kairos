@@ -489,3 +489,21 @@ iframe.preview { width: 100%; height: 60vh; border: 1px solid var(--line); borde
 /* 回复中气泡与断线提示 */
 .msg.pending .time { color: var(--faint); }
 .msg.no-reply { margin-top: -10px; }
+
+/* 对话列宽度拖拽 */
+.col-resize { display: none; }
+@media (min-width: 821px) {
+  .col-resize {
+    display: flex; position: absolute; z-index: 6;
+    top: var(--topbar-h, 53px); bottom: var(--composer-h, 92px);
+    left: calc(50% + var(--col-half, 360px) - 4px);
+    width: 8px; align-items: center; justify-content: center;
+    cursor: col-resize; touch-action: none;
+  }
+  .col-resize span { width: 1px; height: 100%; background: var(--line); opacity: .45; transition: background .12s, opacity .12s; }
+  .col-resize:hover span, .col-resize.dragging span { background: var(--line-strong); opacity: 1; }
+  /* 回到底部按钮贴着对话列右侧 */
+  .scroll-down { left: calc(50% + var(--col-half, 360px) + 12px); right: auto; }
+}
+body.col-resizing { cursor: col-resize; user-select: none; }
+body.col-resizing * { cursor: col-resize !important; }

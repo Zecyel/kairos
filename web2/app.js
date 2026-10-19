@@ -663,6 +663,101 @@ function setupComposerResize() {
   window.addEventListener('resize', () => { if (manualInputH) applyInputHeight(); });
 }
 
+/* ---------------- 对话列宽度 ---------------- */
+
+const COL_DEFAULT = 720;
+const COL_MIN = 480;
+const COL_MAX = 1100;
+let colW = COL_DEFAULT;
+try {
+  const saved = Number(localStorage.getItem('kairos-col-w'));
+  if (saved >= COL_MIN) colW = saved;
+} catch { /* ignore */ }
+
+function colMaxW() {
+  const main = document.querySelector('.main');
+  const w = main ? main.clientWidth : window.innerWidth;
+  return Math.max(COL_MIN, Math.min(COL_MAX, w - 56));
+}
+
+function applyColWidth() {
+  colW = Math.max(COL_MIN, Math.min(colMaxW(), colW));
+  const root = document.documentElement;
+  root.style.setProperty('--col', `${colW}px`);
+  root.style.setProperty('--col-half', `${Math.round(colW / 2)}px`);
+}
+
+function setupColResize() {
+  const handle = $('#col-resize');
+  if (!handle) return;
+  applyColWidth();
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const root = document.documentElement;
+    const watch = (el, name) => {
+      if (!el) return;
+      const ro = new ResizeObserver(() => root.style.setProperty(name, `${el.offsetHeight}px`));
+      ro.observe(el);
+      root.style.setProperty(name, `${el.offsetHeight}px`);
+    };
+    watch(document.querySelector('.topbar'), '--topbar-h');
+    watch($('#composer'), '--composer-h');
+  }
+
+  let startX = 0;
+  let startW = 0;
+  let dragging = false;
+
+  const onMove = (e) => {
+    if (!dragging) return;
+    e.preventDefault();
+    // 列是居中的：右边缘跟着指针走 → 宽度变化是位移的 2 倍
+    colW = Math.max(COL_MIN, Math.min(colMaxW(), startW + (e.clientX - startX) * 2));
+    applyColWidth();
+  };
+  const onUp = () => {
+    if (!dragging) return;
+    dragging = false;
+    handle.classList.remove('dragging');
+    document.body.classList.remove('col-resizing');
+    try { localStorage.setItem('kairos-col-w', String(Math.round(colW))) } catch { /* ignore */ }
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onUp);
+  };
+
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    e.preventDefault();
+    dragging = true;
+    startX = e.clientX;
+    startW = colW;
+    handle.classList.add('dragging');
+    document.body.classList.add('col-resizing');
+    handle.setPointerCapture?.(e.pointerId);
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  });
+
+  const reset = () => {
+    colW = COL_DEFAULT;
+    applyColWidth();
+    try { localStorage.removeItem('kairos-col-w') } catch { /* ignore */ }
+    toast('对话宽度已恢复默认');
+  };
+  handle.addEventListener('dblclick', reset);
+  handle.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    colW = Math.max(COL_MIN, Math.min(colMaxW(), colW + (e.key === 'ArrowRight' ? 40 : -40)));
+    applyColWidth();
+    try { localStorage.setItem('kairos-col-w', String(Math.round(colW))) } catch { /* ignore */ }
+  });
+
+  window.addEventListener('resize', () => { applyColWidth(); });
+}
+
 /* ---------------- 轮询 ---------------- */
 
 let pollTimer = null;
@@ -709,6 +804,7 @@ async function init() {
     syncSendState();
   });
   setupComposerResize();
+  setupColResize();
   $('#input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
