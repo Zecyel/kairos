@@ -7,8 +7,9 @@ agent 循环、工具、会话、压缩、子 agent、缓存都由 dsh 提供；
 
 ## 状态
 
-- **v1**（独立前端 + 自研网关）在本机运行：`https://kairos.zecyel.xyz`
-- **v2** 迁移中：复用 dsh web 的会话与 harness，删除自研编排。见 [架构 v2](docs/01-架构.md) 与 [迁移方案](docs/06-迁移方案.md)。
+- **v1 已退役**（2026-10-19）：旧网关、定时任务、旧记忆全部下线，`/app/` 已重定向到新页面。
+- **v2 harness 在跑**：`DSH_HOME=/root/.kairos/dsh`，`kairos-host.service`（127.0.0.1:4181）；记忆层已重置为空（只留规则与技能约定）。
+- **界面**：`https://kairos.zecyel.xyz` 目前是设计样张（静态、演示数据），尚未接真实会话。
 
 ## 术语
 
