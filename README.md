@@ -49,6 +49,8 @@ Basic Auth，用户名 `zecyel`，密码在实例的 `~/.kairos/vault/webpass`�
 ```sh
 npm install
 npm test                 # 记忆层测试
+npm run index:memory     # 重建记忆层索引（kairos-index）
+npm run check:memory     # 校验索引：漏条目/死链/超预算
 ./bin/kairos doctor      # 环境自检
 ./bin/kairos backup      # 记忆与产品仓打 bundle
 ```

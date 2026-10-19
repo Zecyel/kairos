@@ -11,7 +11,9 @@
     "kairos": "./bin/kairos",
     "test": "node --test test/*.test.ts",
     "doctor": "./bin/kairos doctor",
-    "status": "./bin/kairos status"
+    "status": "./bin/kairos status",
+    "index:memory": "node scripts/memory-index.mjs",
+    "check:memory": "node scripts/memory-index.mjs --check"
   },
   "engines": {
     "node": ">=24"
