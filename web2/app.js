@@ -12,10 +12,33 @@ let lastKey = '';
 /* ---------------- 基础 ---------------- */
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const inline = (s) => esc(s)
-  .replace(/`([^`]+)`/g, '<code>$1</code>')
-  .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-  .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
+function attr(v) {
+  return String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function resolveImg(src) {
+  const raw = String(src).replace(/&amp;/g, '&');
+  if (/^(https?:|data:|blob:|\/)/i.test(raw)) return raw;
+  return `api/file?path=${encodeURIComponent(raw)}`;
+}
+
+function inline(s) {
+  let out = esc(s);
+  out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+  // 图片必须在链接之前处理，否则会被拆成 "!" + 链接
+  out = out.replace(/!\[([^\]]*)\]\(\s*([^)\s]*)(?:\s+["'][^"']*["'])?\s*\)/g, (m, alt, src) => {
+    if (!src) return m;
+    return `<img loading="lazy" src="${attr(resolveImg(src))}" alt="${attr(alt)}">`;
+  });
+  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (m, text, href) => {
+    const raw = href.replace(/&amp;/g, '&').trim();
+    const safe = /^(https?:|mailto:|\/|#)/i.test(raw);
+    if (!safe) return text;
+    return `<a href="${attr(raw)}" target="_blank" rel="noopener">${text}</a>`;
+  });
+  return out;
+}
 
 function markdown(src) {
   const lines = String(src).split('\n');
@@ -415,41 +438,144 @@ function renderRailMemory() {
     ul.innerHTML = '<li><span class="v" style="color:var(--faint)">（空）</span></li>';
     return;
   }
-  for (const f of state.memory) {
+  const root = buildMemoryTree();
+  for (const dir of root.dirs) {
     const li = document.createElement('li');
-    li.innerHTML = `<span class="k">${esc(f.dir)}</span><span class="v">${esc(f.title)}</span>`;
-    li.addEventListener('click', () => { switchView('memory'); selectMemory(f.path); });
+    li.innerHTML = `<span class="k">dir</span><span class="v">${esc(dir.name)}</span><span class="n">${treeCount(dir)}</span>`;
+    li.addEventListener('click', () => {
+      switchView('memory');
+      const p = firstFile(dir);
+      if (p) selectMemory(p);
+    });
+    ul.appendChild(li);
+  }
+  const loose = root.files.length;
+  if (loose) {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="k">files</span><span class="v">根目录</span><span class="n">${loose}</span>`;
+    li.addEventListener('click', () => switchView('memory'));
     ul.appendChild(li);
   }
 }
 
+const MEMORY_COLLAPSED_KEY = 'kairos-memory-collapsed';
+function memoryCollapsed() {
+  try { return new Set(JSON.parse(localStorage.getItem(MEMORY_COLLAPSED_KEY) || '[]')) } catch { return new Set() }
+}
+function saveMemoryCollapsed(set) {
+  try { localStorage.setItem(MEMORY_COLLAPSED_KEY, JSON.stringify([...set])) } catch { /* ignore */ }
+}
+
+function fileDir(file) {
+  if (file.dirPath) return file.dirPath;
+  const parts = String(file.path || '').replace(/^memory\//, '').split('/');
+  parts.pop();
+  return parts.join('/');
+}
+
+function buildMemoryTree() {
+  const charters = new Map((state.directories || []).map((d) => [d.path, d.charter || '']));
+  const root = { path: '', name: 'memory', charter: state.memoryAbout || '文件是唯一真相源，索引自动生成。', dirs: [], files: [] };
+  const map = new Map([['', root]]);
+  const ensure = (path) => {
+    if (map.has(path)) return map.get(path);
+    const parentPath = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+    const parent = ensure(parentPath);
+    const node = { path, name: path.split('/').pop(), charter: charters.get(path) || '', dirs: [], files: [] };
+    parent.dirs.push(node);
+    map.set(path, node);
+    return node;
+  };
+  for (const d of state.directories || []) ensure(d.path);
+  for (const f of state.memory || []) {
+    const dir = fileDir(f);
+    const node = dir ? ensure(dir) : root;
+    node.files.push(f);
+  }
+  const sort = (node) => {
+    node.dirs.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+    node.files.sort((a, b) => (a.updated < b.updated ? 1 : -1));
+    node.dirs.forEach(sort);
+  };
+  sort(root);
+  return root;
+}
+
+function treeCount(node) {
+  return node.files.length + node.dirs.reduce((sum, d) => sum + treeCount(d), 0);
+}
+
+function firstFile(node) {
+  if (node.files.length) return node.files[0].path;
+  for (const d of node.dirs) {
+    const p = firstFile(d);
+    if (p) return p;
+  }
+  return null;
+}
+
 function renderMemoryList() {
   const box = $('#memory-list');
+  if (!box) return;
   box.innerHTML = '';
-  if (!state.memory.length) {
+  const files = state.memory || [];
+  if (!files.length) {
     box.innerHTML = '<div class="split-item"><div class="t" style="color:var(--faint)">还没有记忆</div><div class="p">对话里出现的事实会自动写到这里</div></div>';
-    $('#memory-preview').innerHTML = '';
+    const pv = $('#memory-preview');
+    if (pv) pv.innerHTML = '';
     selectedMemory = null;
     return;
   }
-  for (const f of state.memory) {
-    const item = document.createElement('div');
-    item.className = `split-item${f.path === selectedMemory ? ' active' : ''}`;
-    item.innerHTML = `<div class="t">${esc(f.title)}</div><div class="p">${esc(f.path)} · ${esc(f.updated)}</div>`;
-    item.addEventListener('click', () => selectMemory(f.path));
-    box.appendChild(item);
+  const root = buildMemoryTree();
+  const collapsed = memoryCollapsed();
+
+  if (!selectedMemory || !files.some((f) => f.path === selectedMemory)) {
+    selectedMemory = firstFile(root);
   }
-  if (!selectedMemory || !state.memory.some((f) => f.path === selectedMemory)) {
-    selectedMemory = state.memory[0].path;
-  }
-  selectMemory(selectedMemory);
+
+  const makeDirRow = (node, depth) => {
+    const open = !collapsed.has(node.path || '__root__');
+    const row = document.createElement('div');
+    row.className = `tree-row dir${node.path ? '' : ' root'}`;
+    row.style.setProperty('--depth', depth);
+    row.dataset.path = node.path;
+    row.title = node.charter || '';
+    row.innerHTML = `<span class="twisty">${open ? '▾' : '▸'}</span><span class="name">${esc(node.name)}</span><span class="count">${treeCount(node)}</span>`;
+    row.addEventListener('click', () => {
+      const key = node.path || '__root__';
+      const set = memoryCollapsed();
+      if (set.has(key)) set.delete(key); else set.add(key);
+      saveMemoryCollapsed(set);
+      renderMemoryList();
+    });
+    box.appendChild(row);
+    if (!open) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'tree-children';
+    for (const child of node.dirs) makeDirRow(child, depth + 1);
+    for (const f of node.files) makeFileRow(f, depth + 1);
+    box.appendChild(wrap);
+  };
+
+  const makeFileRow = (f, depth) => {
+    const row = document.createElement('div');
+    row.className = `tree-row file${f.path === selectedMemory ? ' active' : ''}`;
+    row.style.setProperty('--depth', depth);
+    row.dataset.path = f.path;
+    row.title = f.summary || '';
+    row.innerHTML = `<span class="twisty"><span class="leaf-dot"></span></span><span class="name">${esc(f.title)}</span><span class="date">${esc(String(f.updated || '').slice(5))}</span>`;
+    row.addEventListener('click', () => selectMemory(f.path));
+    box.appendChild(row);
+  };
+
+  makeDirRow(root, 0);
+  if (selectedMemory) selectMemory(selectedMemory);
 }
 
 async function selectMemory(path) {
   selectedMemory = path;
-  for (const item of $$('#memory-list .split-item')) {
-    const p = item.querySelector('.p')?.textContent || '';
-    item.classList.toggle('active', p.startsWith(path));
+  for (const row of $$('#memory-list .tree-row.file')) {
+    row.classList.toggle('active', row.dataset.path === path);
   }
   try {
     const res = await api(`api/memory?path=${encodeURIComponent(path)}`);
@@ -812,6 +938,14 @@ async function init() {
     }
   });
   $('#input').addEventListener('focus', () => setTimeout(fitViewport, 250));
+
+  $('#messages').addEventListener('click', (e) => {
+    const img = e.target.closest('img');
+    if (!img) return;
+    $('#modal-title').textContent = img.alt ? `图片 · ${img.alt}` : '图片';
+    $('#modal-content').innerHTML = `<img src="${attr(img.src)}" alt="${attr(img.alt)}">`;
+    $('#modal').classList.remove('hidden');
+  });
 
   $('#modal-close').addEventListener('click', () => $('#modal').classList.add('hidden'));
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') $('#modal').classList.add('hidden'); });

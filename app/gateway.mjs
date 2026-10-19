@@ -80,23 +80,33 @@ function firstLine(body) {
 }
 
 // ---------- 数据读取 ----------
-function listMemoryFiles() {
-  const out = []
-  const walk = (dir) => {
+function scanMemory() {
+  const root = join(WORKSPACE, 'memory')
+  const files = []
+  const dirs = []
+  const readAbout = (dir) => {
+    const p = join(dir, '_about.md')
+    if (!existsSync(p)) return ''
+    const { body } = parseDoc(readFileSync(p, 'utf8'))
+    return firstLine(body)
+  }
+  const walk = (dir, rel) => {
     let entries
     try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
+    const metas = []
     for (const e of entries) {
       if (e.name.startsWith('.')) continue
       const full = join(dir, e.name)
-      if (e.isDirectory()) { walk(full); continue }
+      if (e.isDirectory()) { walk(full, rel ? `${rel}/${e.name}` : e.name); continue }
       if (!e.isFile() || !e.name.endsWith('.md')) continue
       if (e.name === 'INDEX.md' || e.name === '_about.md') continue
       const text = readFileSync(full, 'utf8')
       const { data, body } = parseDoc(text)
-      const rel = relative(join(WORKSPACE, 'memory'), full).split('\\').join('/')
-      out.push({
-        path: `memory/${rel}`,
-        dir: rel.split('/')[0],
+      const fileRel = rel ? `${rel}/${e.name}` : e.name
+      metas.push({
+        path: `memory/${fileRel}`,
+        dir: rel,
+        dirPath: rel,
         title: String(data.title || e.name.replace(/\.md$/, '')),
         summary: String(data.summary || firstLine(body) || '（无摘要）'),
         updated: shortDate(data.updated) || new Date(statSync(full).mtimeMs).toISOString().slice(0, 10),
@@ -104,9 +114,24 @@ function listMemoryFiles() {
         body,
       })
     }
+    if (rel) {
+      const latest = metas.reduce((x, m) => (m.updated > x ? m.updated : x), '')
+      dirs.push({
+        path: rel,
+        name: rel.split('/').pop(),
+        charter: readAbout(dir),
+        count: metas.length,
+        updated: latest,
+      })
+    }
+    for (const m of metas) files.push(m)
   }
-  walk(join(WORKSPACE, 'memory'))
-  return out.filter((f) => f.status !== 'archived' && f.status !== 'superseded')
+  walk(root, '')
+  return {
+    files: files.filter((f) => f.status !== 'archived' && f.status !== 'superseded'),
+    dirs,
+    about: readAbout(root),
+  }
 }
 
 function listSkills() {
@@ -340,15 +365,17 @@ let busySince = 0
 
 // ---------- 路由 ----------
 function statePayload() {
-  const memory = listMemoryFiles()
+  const mem = scanMemory()
   const artifacts = listArtifacts()
   const skills = listSkills()
   const transcript = readTranscript(100)
   return {
     name: 'Kairos',
     session: { turns: transcript.filter((e) => e.role === 'user').length, live: !!session.child, busy, busySince: busy ? busySince : null },
-    counts: { memory: memory.length, artifacts: artifacts.length, skills: skills.length, tasks: 0 },
-    memory,
+    counts: { memory: mem.files.length, artifacts: artifacts.length, skills: skills.length, tasks: 0 },
+    memory: mem.files,
+    directories: mem.dirs,
+    memoryAbout: mem.about,
     skills,
     artifacts,
     tasks: [],
@@ -371,7 +398,7 @@ async function handle(req, res) {
       return json(res, 404, { error: 'not found' })
     }
     const { data, body } = parseDoc(readFileSync(abs, 'utf8'))
-    return json(res, 200, { path: rel, title: String(data.title || ''), updated: String(data.updated || ''), body })
+    return json(res, 200, { path: rel, title: String(data.title || ''), updated: shortDate(data.updated), body })
   }
 
   if (path === '/api/file') {
