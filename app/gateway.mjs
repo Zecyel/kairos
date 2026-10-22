@@ -14,9 +14,15 @@ const HOME = '/root'
 const WORKSPACE = '/root/.kairos/workspace'
 const DSH_HOME = '/root/.kairos/dsh'
 const PORT = Number(process.env.KAIROS_GATEWAY_PORT || 4180)
+const MAX_TOKENS = Number(process.env.KAIROS_MAX_TOKENS || 64000)
 const STATE_DIR = join(WORKSPACE, 'state')
 const TRANSCRIPT = join(STATE_DIR, 'chat.jsonl')
+const GATEWAY_LOG = join(STATE_DIR, 'gateway.log')
 const VAULT = '/root/.kairos/vault/secrets.env'
+function logLine(message) {
+  const line = `[${new Date().toISOString()}] ${message}\n`
+  try { mkdirSync(STATE_DIR, { recursive: true }); appendFileSync(GATEWAY_LOG, line) } catch { /* ignore */ }
+}
 
 // ---------- 基础 ----------
 function readKey() {
@@ -245,9 +251,11 @@ class SdkSession {
     child.stderr.on('data', (c) => { this.stderr += c.toString(); if (this.stderr.length > 20000) this.stderr = this.stderr.slice(-20000) })
     this.rl = createInterface({ input: child.stdout })
     this.rl.on('line', (line) => this.handleLine(line))
-    child.on('exit', () => {
+    child.on('exit', (code, signal) => {
+      const wasLive = !!this.live
       this.child = null
       this.ready = false
+      logLine(`SDK 进程退出 code=${code} signal=${signal} live=${wasLive} stderr=${JSON.stringify(this.stderr.slice(-2000))}`)
       const err = new Error(`SDK 进程退出：${this.stderr.slice(-400)}`)
       for (const [, p] of this.pending) p.reject(err)
       this.pending.clear()
@@ -261,7 +269,7 @@ class SdkSession {
       cwd: WORKSPACE,
       provider: 'deepseek-official',
       model: 'deepseek-flash',
-      maxTokens: 16000,
+      maxTokens: MAX_TOKENS,
     }, 60000)
     this.ready = true
   }
@@ -331,8 +339,7 @@ class SdkSession {
       this.live = null
       this.liveDone = false
       this.timer = null
-      const text = live.texts.join('\n\n').trim() ||
-        (live.endReason && live.endReason !== 'completed' ? `（这一轮没有产出：${live.endReason}）` : '')
+      const text = live.texts.join('\n\n').trim()
       live.resolve({ text, usage: live.usage, endReason: live.endReason })
     }, delay)
   }
@@ -428,11 +435,25 @@ async function handle(req, res) {
     const heartbeat = setInterval(() => write({ type: 'ping' }), 15000)
     const t0 = Date.now()
     try {
-      const r = await session.prompt(text)
+      let r = await session.prompt(text)
+      let retries = 0
+      while (!r.text && r.endReason === 'max-tokens' && retries < 2) {
+        retries += 1
+        logLine(`turn hit max-tokens (maxTokens=${MAX_TOKENS}), auto-continue ${retries}`)
+        write({ type: 'status', message: `输出达到上限，自动续写（${retries}）` })
+        r = await session.prompt('（系统）上一轮输出达到上限被截断，没有产生最终回答。请直接用中文给出结论，不要重复推理过程，也不要调用工具。')
+      }
+      if (!r.text && r.endReason === 'max-tokens') {
+        r.text = '（这轮推理超过了输出上限，没能给出结论。把问题拆小一点、或者让我分步回答，会更容易出结果。）'
+      } else if (!r.text && r.endReason && r.endReason !== 'completed') {
+        r.text = `（这一轮没有产出：${r.endReason}）`
+      }
+      logLine(`turn done endReason=${r.endReason || 'unknown'} textLen=${(r.text || '').length} ms=${Date.now() - t0} usage=${JSON.stringify(r.usage || {})}`)
       write({ type: 'text', delta: r.text })
       appendTranscript({ ts: new Date().toISOString(), role: 'kairos', text: r.text })
       write({ type: 'done', ms: Date.now() - t0, usage: r.usage || null })
     } catch (err) {
+      logLine(`turn error: ${err.message}`)
       write({ type: 'error', message: err.message })
     } finally {
       clearInterval(heartbeat)
