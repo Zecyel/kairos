@@ -117,7 +117,6 @@ function scanMemory() {
         summary: String(data.summary || firstLine(body) || '（无摘要）'),
         updated: shortDate(data.updated) || new Date(statSync(full).mtimeMs).toISOString().slice(0, 10),
         status: String(data.status || 'active'),
-        body,
       })
     }
     if (rel) {
@@ -133,11 +132,53 @@ function scanMemory() {
     for (const m of metas) files.push(m)
   }
   walk(root, '')
+  // 目录的递归文件总数（tree 里的数字用这个）
+  const byPath = new Map(dirs.map((d) => [d.path, d]))
+  const sorted = [...dirs].sort((a, b) => b.path.split('/').length - a.path.split('/').length)
+  for (const d of sorted) {
+    d.total = d.count
+    for (const child of dirs) {
+      if (child.path.startsWith(d.path + '/') && child.path.slice(d.path.length + 1).split('/').length === 1) {
+        d.total += child.total || child.count
+      }
+    }
+  }
   return {
     files: files.filter((f) => f.status !== 'archived' && f.status !== 'superseded'),
     dirs,
     about: readAbout(root),
   }
+}
+
+function listMemoryDir(dirRel, limit = 100, offset = 0) {
+  const root = join(WORKSPACE, 'memory')
+  const dir = dirRel ? resolve(root, dirRel) : root
+  if (dir !== root && !dir.startsWith(root + '/')) return null
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return null
+  let entries
+  try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return null }
+  const metas = []
+  for (const e of entries) {
+    if (!e.isFile() || !e.name.endsWith('.md') || e.name === 'INDEX.md' || e.name === '_about.md') continue
+    const full = join(dir, e.name)
+    const { data, body } = parseDoc(readFileSync(full, 'utf8'))
+    const fileRel = dirRel ? `${dirRel}/${e.name}` : e.name
+    metas.push({
+      path: `memory/${fileRel}`,
+      dir: dirRel,
+      dirPath: dirRel,
+      title: String(data.title || e.name.replace(/\.md$/, '')),
+      summary: String(data.summary || firstLine(body) || '（无摘要）'),
+      updated: shortDate(data.updated) || new Date(statSync(full).mtimeMs).toISOString().slice(0, 10),
+      status: String(data.status || 'active'),
+    })
+  }
+  const visible = metas
+    .filter((m) => m.status !== 'archived' && m.status !== 'superseded')
+    .sort((a, b) => (a.updated < b.updated ? 1 : -1))
+  const off = Math.max(0, Number(offset) || 0)
+  const n = Math.max(1, Math.min(500, Number(limit) || 100))
+  return { dir: dirRel, files: visible.slice(off, off + n), total: visible.length, hasMore: off + n < visible.length }
 }
 
 function listSkills() {
@@ -194,14 +235,40 @@ function listArtifacts(limit = 40) {
   return out.sort((a, b) => (a.updated < b.updated ? 1 : -1)).slice(0, limit)
 }
 
-function readTranscript(limit = 200) {
+function readTranscriptAll() {
   if (!existsSync(TRANSCRIPT)) return []
-  const lines = readFileSync(TRANSCRIPT, 'utf8').split('\n').filter(Boolean).slice(-limit)
+  const lines = readFileSync(TRANSCRIPT, 'utf8').split('\n').filter(Boolean)
   const out = []
-  for (const line of lines) {
-    try { out.push(JSON.parse(line)) } catch { /* ignore */ }
+  for (let i = 0; i < lines.length; i++) {
+    try { out.push({ ...JSON.parse(lines[i]), seq: i }) } catch { /* ignore */ }
   }
   return out
+}
+
+function transcriptPage({ before, after, limit = 40 } = {}) {
+  const all = readTranscriptAll()
+  const total = all.length
+  const n = Math.max(1, Math.min(200, Number(limit) || 40))
+  let start
+  let end
+  if (after !== undefined && after !== null && after !== '') {
+    start = Math.max(0, Number(after) + 1)
+    end = Math.min(total, start + n)
+  } else if (before !== undefined && before !== null && before !== '') {
+    end = Math.max(0, Math.min(total, Number(before)))
+    start = Math.max(0, end - n)
+  } else {
+    end = total
+    start = Math.max(0, total - n)
+  }
+  return {
+    entries: all.slice(start, end),
+    total,
+    start,
+    end,
+    hasOlder: start > 0,
+    hasNewer: end < total,
+  }
 }
 
 function appendTranscript(entry) {
@@ -375,18 +442,25 @@ function statePayload() {
   const mem = scanMemory()
   const artifacts = listArtifacts()
   const skills = listSkills()
-  const transcript = readTranscript(100)
+  const page = transcriptPage({ limit: 40 })
+  const userTotal = readTranscriptAll().filter((e) => e.role === 'user').length
+  const recentMemory = [...mem.files]
+    .sort((a, b) => (a.updated < b.updated ? 1 : -1))
+    .slice(0, 4)
   return {
     name: 'Kairos',
-    session: { turns: transcript.filter((e) => e.role === 'user').length, live: !!session.child, busy, busySince: busy ? busySince : null },
+    session: { turns: userTotal, live: !!session.child, busy, busySince: busy ? busySince : null },
     counts: { memory: mem.files.length, artifacts: artifacts.length, skills: skills.length, tasks: 0 },
-    memory: mem.files,
+    memory: [],
+    recentMemory,
     directories: mem.dirs,
     memoryAbout: mem.about,
     skills,
     artifacts,
     tasks: [],
-    transcript,
+    transcript: page.entries,
+    transcriptTotal: page.total,
+    transcriptHasOlder: page.hasOlder,
   }
 }
 
@@ -396,7 +470,21 @@ async function handle(req, res) {
 
   if (path === '/api/health') return json(res, 200, { ok: true, live: !!session.child })
   if (path === '/api/state') return json(res, 200, statePayload())
-  if (path === '/api/history') return json(res, 200, { transcript: readTranscript(100) })
+  if (path === '/api/history') {
+    const page = transcriptPage({
+      before: url.searchParams.get('before'),
+      after: url.searchParams.get('after'),
+      limit: url.searchParams.get('limit'),
+    })
+    return json(res, 200, { transcript: page.entries, ...page })
+  }
+
+  if (path === '/api/memory/list') {
+    const dir = String(url.searchParams.get('dir') || '')
+    const result = listMemoryDir(dir, url.searchParams.get('limit'), url.searchParams.get('offset'))
+    if (!result) return json(res, 404, { error: 'not found' })
+    return json(res, 200, result)
+  }
 
   if (path === '/api/memory') {
     const rel = String(url.searchParams.get('path') || '')

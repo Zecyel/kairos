@@ -8,6 +8,11 @@ let state = { memory: [], artifacts: [], tasks: [], transcript: [], skills: [], 
 let selectedMemory = null;
 let sending = false;
 let lastKey = '';
+let olderLoaded = false;
+let hasOlderHistory = false;
+let historyLoading = false;
+const memoryDirCache = new Map();
+const memoryDirLoading = new Set();
 
 /* ---------------- 基础 ---------------- */
 
@@ -179,7 +184,7 @@ function renderCounts() {
   for (const btn of $$('#nav .nav-item')) {
     const key = NAV_KEYS[btn.dataset.view];
     const value = key === 'turns'
-      ? state.transcript.filter((e) => e.role === 'user').length
+      ? Number(state.session?.turns || 0)
       : Number(state.counts[key] || 0);
     let em = btn.querySelector('em');
     if (!em) { em = document.createElement('em'); btn.appendChild(em); }
@@ -225,6 +230,13 @@ function renderMessages(force = false) {
     bindSuggestions();
     return;
   }
+  if (hasOlderHistory) {
+    const more = document.createElement('div');
+    more.className = 'load-older';
+    more.textContent = historyLoading ? '加载中…' : '上滑加载更早的消息';
+    more.addEventListener('click', () => loadOlderHistory());
+    box.appendChild(more);
+  }
   for (const m of history) {
     if (m.role === 'system') {
       const d = document.createElement('div');
@@ -252,6 +264,32 @@ function renderMessages(force = false) {
   }
   if (stick) scrollToBottom();
   updateScrollButton();
+}
+
+async function loadOlderHistory() {
+  if (!hasOlderHistory || historyLoading) return;
+  const first = (state.transcript || []).find((e) => e.seq !== undefined);
+  if (!first) return;
+  historyLoading = true;
+  renderMessages(true);
+  try {
+    const res = await api(`api/history?before=${first.seq}&limit=30`);
+    const page = await res.json();
+    const view = $('#view-chat');
+    const oldHeight = view.scrollHeight;
+    const oldTop = view.scrollTop;
+    state.transcript = [...page.entries, ...(state.transcript || [])];
+    hasOlderHistory = !!page.hasOlder;
+    olderLoaded = true;
+    lastKey = '';
+    renderMessages(true);
+    view.scrollTop = view.scrollHeight - oldHeight + oldTop;
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    historyLoading = false;
+    renderMessages(true);
+  }
 }
 
 function bindSuggestions() {
@@ -339,7 +377,17 @@ function applyBusyState() {
 
 async function loadState() {
   const res = await api('api/state');
-  state = await res.json();
+  const data = await res.json();
+  const prev = state.transcript || [];
+  if (olderLoaded) {
+    const maxSeq = prev.reduce((m, e) => (e.seq !== undefined ? Math.max(m, e.seq) : m), -1);
+    const added = (data.transcript || []).filter((e) => e.seq !== undefined && e.seq > maxSeq);
+    data.transcript = [...prev.filter((e) => e.seq !== undefined), ...added];
+    data.transcriptHasOlder = hasOlderHistory;
+  } else {
+    hasOlderHistory = !!data.transcriptHasOlder;
+  }
+  state = data;
   renderCounts();
   renderMessages();
   renderRailMemory();
@@ -349,9 +397,10 @@ async function loadState() {
   renderPanelMemory();
   applyBusyState();
   const note = $('#panel-note');
-  if (note) note.textContent = `会话 ${state.session?.turns || 0} 轮 · 记忆 ${state.memory.length} 条`;
+  const memCount = state.counts?.memory || 0;
+  if (note) note.textContent = `会话 ${state.session?.turns || 0} 轮 · 记忆 ${memCount} 条`;
   const st = $('#stat-turns'); if (st) st.textContent = `${state.session?.turns || 0} 轮`;
-  const sm = $('#stat-memory'); if (sm) sm.textContent = `${state.memory.length} 条`;
+  const sm = $('#stat-memory'); if (sm) sm.textContent = `${memCount} 条`;
 }
 
 /* ---------------- 发送 ---------------- */
@@ -429,34 +478,7 @@ async function sendTurn(text) {
   }
 }
 
-/* ---------------- 记忆 ---------------- */
-
-function renderRailMemory() {
-  const ul = $('#rail-memory');
-  ul.innerHTML = '';
-  if (!state.memory.length) {
-    ul.innerHTML = '<li><span class="v" style="color:var(--faint)">（空）</span></li>';
-    return;
-  }
-  const root = buildMemoryTree();
-  for (const dir of root.dirs) {
-    const li = document.createElement('li');
-    li.innerHTML = `<span class="k">dir</span><span class="v">${esc(dir.name)}</span><span class="n">${treeCount(dir)}</span>`;
-    li.addEventListener('click', () => {
-      switchView('memory');
-      const p = firstFile(dir);
-      if (p) selectMemory(p);
-    });
-    ul.appendChild(li);
-  }
-  const loose = root.files.length;
-  if (loose) {
-    const li = document.createElement('li');
-    li.innerHTML = `<span class="k">files</span><span class="v">根目录</span><span class="n">${loose}</span>`;
-    li.addEventListener('click', () => switchView('memory'));
-    ul.appendChild(li);
-  }
-}
+/* ---------------- 记忆（树 + 目录懒加载 + 分页） ---------------- */
 
 const MEMORY_COLLAPSED_KEY = 'kairos-memory-collapsed';
 function memoryCollapsed() {
@@ -466,96 +488,82 @@ function saveMemoryCollapsed(set) {
   try { localStorage.setItem(MEMORY_COLLAPSED_KEY, JSON.stringify([...set])) } catch { /* ignore */ }
 }
 
-function fileDir(file) {
-  if (file.dirPath) return file.dirPath;
-  const parts = String(file.path || '').replace(/^memory\//, '').split('/');
-  parts.pop();
-  return parts.join('/');
-}
-
-function buildMemoryTree() {
-  const charters = new Map((state.directories || []).map((d) => [d.path, d.charter || '']));
-  const root = { path: '', name: 'memory', charter: state.memoryAbout || '文件是唯一真相源，索引自动生成。', dirs: [], files: [] };
+function buildDirTree() {
+  const root = { path: '', name: 'memory', charter: state.memoryAbout || '文件是唯一真相源，索引自动生成。', dirs: [], count: state.counts?.memory || 0, total: state.counts?.memory || 0 };
   const map = new Map([['', root]]);
   const ensure = (path) => {
     if (map.has(path)) return map.get(path);
     const parentPath = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
     const parent = ensure(parentPath);
-    const node = { path, name: path.split('/').pop(), charter: charters.get(path) || '', dirs: [], files: [] };
+    const node = { path, name: path.split('/').pop(), charter: '', dirs: [], count: 0, total: 0 };
     parent.dirs.push(node);
     map.set(path, node);
     return node;
   };
-  for (const d of state.directories || []) ensure(d.path);
-  for (const f of state.memory || []) {
-    const dir = fileDir(f);
-    const node = dir ? ensure(dir) : root;
-    node.files.push(f);
+  for (const d of state.directories || []) {
+    const node = ensure(d.path);
+    node.charter = d.charter || '';
+    node.count = d.count || 0;
+    node.total = d.total ?? d.count ?? 0;
   }
-  const sort = (node) => {
-    node.dirs.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
-    node.files.sort((a, b) => (a.updated < b.updated ? 1 : -1));
-    node.dirs.forEach(sort);
-  };
+  const sort = (node) => { node.dirs.sort((a, b) => a.name.localeCompare(b.name, 'zh')); node.dirs.forEach(sort); };
   sort(root);
   return root;
 }
 
-function treeCount(node) {
-  return node.files.length + node.dirs.reduce((sum, d) => sum + treeCount(d), 0);
+async function loadDirFiles(path, more = false) {
+  if (memoryDirLoading.has(path)) return;
+  const cache = memoryDirCache.get(path);
+  if (more && cache && !cache.hasMore) return;
+  const offset = more && cache ? cache.files.length : 0;
+  memoryDirLoading.add(path);
+  try {
+    const res = await api(`api/memory/list?dir=${encodeURIComponent(path)}&limit=60&offset=${offset}`);
+    const data = await res.json();
+    const files = more && cache ? [...cache.files, ...data.files] : data.files;
+    memoryDirCache.set(path, { files, total: data.total, hasMore: !!data.hasMore });
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    memoryDirLoading.delete(path);
+    renderMemoryList();
+  }
 }
 
-function firstFile(node) {
-  if (node.files.length) return node.files[0].path;
-  for (const d of node.dirs) {
-    const p = firstFile(d);
-    if (p) return p;
+function renderRailMemory() {
+  const ul = $('#rail-memory');
+  ul.innerHTML = '';
+  const dirs = (state.directories || []).filter((d) => d.path.split('/').length === 1);
+  if (!dirs.length) {
+    ul.innerHTML = '<li><span class="v" style="color:var(--faint)">（空）</span></li>';
+    return;
   }
-  return null;
+  for (const dir of dirs) {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="k">dir</span><span class="v">${esc(dir.name)}</span><span class="n">${dir.total ?? dir.count ?? 0}</span>`;
+    li.addEventListener('click', async () => {
+      switchView('memory');
+      await loadDirFiles(dir.path);
+      const first = memoryDirCache.get(dir.path)?.files?.[0];
+      if (first) selectMemory(first.path);
+    });
+    ul.appendChild(li);
+  }
 }
 
 function renderMemoryList() {
   const box = $('#memory-list');
   if (!box) return;
   box.innerHTML = '';
-  const files = state.memory || [];
-  if (!files.length) {
+  if (!state.counts?.memory) {
     box.innerHTML = '<div class="split-item"><div class="t" style="color:var(--faint)">还没有记忆</div><div class="p">对话里出现的事实会自动写到这里</div></div>';
     const pv = $('#memory-preview');
     if (pv) pv.innerHTML = '';
     selectedMemory = null;
     return;
   }
-  const root = buildMemoryTree();
+  const root = buildDirTree();
   const collapsed = memoryCollapsed();
-
-  if (!selectedMemory || !files.some((f) => f.path === selectedMemory)) {
-    selectedMemory = firstFile(root);
-  }
-
-  const makeDirRow = (node, depth) => {
-    const open = !collapsed.has(node.path || '__root__');
-    const row = document.createElement('div');
-    row.className = `tree-row dir${node.path ? '' : ' root'}`;
-    row.style.setProperty('--depth', depth);
-    row.dataset.path = node.path;
-    row.title = node.charter || '';
-    row.innerHTML = `<span class="twisty">${open ? '▾' : '▸'}</span><span class="name">${esc(node.name)}</span><span class="count">${treeCount(node)}</span>`;
-    row.addEventListener('click', () => {
-      const key = node.path || '__root__';
-      const set = memoryCollapsed();
-      if (set.has(key)) set.delete(key); else set.add(key);
-      saveMemoryCollapsed(set);
-      renderMemoryList();
-    });
-    box.appendChild(row);
-    if (!open) return;
-    const wrap = document.createElement('div');
-    wrap.className = 'tree-children';
-    for (const child of node.dirs) makeDirRow(child, depth + 1);
-    for (const f of node.files) makeFileRow(f, depth + 1);
-    box.appendChild(wrap);
-  };
 
   const makeFileRow = (f, depth) => {
     const row = document.createElement('div');
@@ -568,8 +576,60 @@ function renderMemoryList() {
     box.appendChild(row);
   };
 
-  makeDirRow(root, 0);
-  if (selectedMemory) selectMemory(selectedMemory);
+  const makeDir = (node, depth) => {
+    const key = node.path || '__root__';
+    const open = !collapsed.has(key);
+    const row = document.createElement('div');
+    row.className = `tree-row dir${node.path ? '' : ' root'}`;
+    row.style.setProperty('--depth', depth);
+    row.dataset.path = node.path;
+    row.title = node.charter || '';
+    row.innerHTML = `<span class="twisty">${open ? '▾' : '▸'}</span><span class="name">${esc(node.name)}</span><span class="count">${node.total ?? node.count ?? 0}</span>`;
+    row.addEventListener('click', () => {
+      const set = memoryCollapsed();
+      if (set.has(key)) set.delete(key); else set.add(key);
+      saveMemoryCollapsed(set);
+      if (!memoryDirCache.has(node.path) && !memoryDirLoading.has(node.path)) loadDirFiles(node.path);
+      renderMemoryList();
+    });
+    box.appendChild(row);
+    if (!open) return;
+
+    // 子目录
+    for (const child of node.dirs) makeDir(child, depth + 1);
+    // then lazily loaded files of this dir
+    const cache = memoryDirCache.get(node.path);
+    if (cache) {
+      for (const f of cache.files) makeFileRow(f, depth + 1);
+      if (cache.hasMore) {
+        const more = document.createElement('div');
+        more.className = 'tree-more';
+        more.style.setProperty('--depth', depth + 1);
+        more.textContent = `加载更多（还有 ${cache.total - cache.files.length} 条）`;
+        more.addEventListener('click', (e) => { e.stopPropagation(); loadDirFiles(node.path, true); });
+        box.appendChild(more);
+      }
+    } else if (memoryDirLoading.has(node.path)) {
+      const loading = document.createElement('div');
+      loading.className = 'tree-loading';
+      loading.style.setProperty('--depth', depth + 1);
+      loading.textContent = '加载中…';
+      box.appendChild(loading);
+    } else {
+      loadDirFiles(node.path);
+    }
+  };
+
+  makeDir(root, 0);
+
+  // 默认选中：优先已缓存且存在的文件
+  let chosen = selectedMemory;
+  if (!chosen) {
+    for (const c of memoryDirCache.values()) {
+      if (c.files.length) { chosen = c.files[0].path; break }
+    }
+  }
+  if (chosen) selectMemory(chosen);
 }
 
 async function selectMemory(path) {
@@ -624,14 +684,15 @@ function renderTasks() {
 function renderPanelMemory() {
   const box = $('#panel-memory');
   box.innerHTML = '';
-  if (!state.memory.length) {
+  const recent = state.recentMemory || [];
+  if (!recent.length) {
     box.innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">空</span></span></div>';
     return;
   }
-  for (const f of state.memory.slice(0, 4)) {
+  for (const f of recent) {
     const row = document.createElement('div');
     row.className = 'row';
-    row.innerHTML = `<span class="row-kind">${esc(f.dir)}</span><span class="row-main"><span class="row-title">${esc(f.title)}</span></span>`;
+    row.innerHTML = `<span class="row-kind">${esc(f.dir || '·')}</span><span class="row-main"><span class="row-title">${esc(f.title)}</span></span>`;
     row.addEventListener('click', () => { switchView('memory'); selectMemory(f.path); });
     box.appendChild(row);
   }
@@ -938,6 +999,12 @@ async function init() {
     }
   });
   $('#input').addEventListener('focus', () => setTimeout(fitViewport, 250));
+
+  $('#view-chat').addEventListener('scroll', () => {
+    updateScrollButton();
+    const view = $('#view-chat');
+    if (view.scrollTop < 220 && hasOlderHistory && !historyLoading) loadOlderHistory();
+  });
 
   $('#messages').addEventListener('click', (e) => {
     const img = e.target.closest('img');
