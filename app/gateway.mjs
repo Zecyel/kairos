@@ -309,6 +309,8 @@ class SdkSession {
         DSH_HOME,
         DSH_PERMISSION_MODE: 'danger-full-access',
         DEEPSEEK_API_KEY: readKey(),
+        // 容器没有 IPv6 路由；web_fetch 用默认 DNS 顺序会先连 AAAA 然后 ENETUNREACH
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, '--dns-result-order=ipv4first', '--unhandled-rejections=warn'].filter(Boolean).join(' '),
         PATH: '/root/.nvm/versions/node/v24.22.0/bin:' + (process.env.PATH || ''),
       },
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -339,6 +341,7 @@ class SdkSession {
       maxTokens: MAX_TOKENS,
     }, 60000)
     this.ready = true
+    logLine(`SDK session started id=${this.sessionId} maxTokens=${MAX_TOKENS}`)
   }
 
   request(method, params, timeoutMs = 300000) {
@@ -523,7 +526,21 @@ async function handle(req, res) {
     const heartbeat = setInterval(() => write({ type: 'ping' }), 15000)
     const t0 = Date.now()
     try {
-      let r = await session.prompt(text)
+      let r
+      let crashRetry = false
+      while (true) {
+        try { r = await session.prompt(text); break }
+        catch (err) {
+          if (!crashRetry && /SDK 进程退出/.test(err.message)) {
+            crashRetry = true
+            logLine(`turn crashed, restarting SDK session and retrying once: ${err.message.slice(0, 200)}`)
+            write({ type: 'status', message: '会话进程退出，已自动重启并重试' })
+            await new Promise((resolve) => setTimeout(resolve, 1000))
+            continue
+          }
+          throw err
+        }
+      }
       let retries = 0
       while (!r.text && r.endReason === 'max-tokens' && retries < 2) {
         retries += 1

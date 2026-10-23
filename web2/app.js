@@ -1006,6 +1006,16 @@ async function init() {
     if (view.scrollTop < 220 && hasOlderHistory && !historyLoading) loadOlderHistory();
   });
 
+  $('#scroll-down').addEventListener('click', () => {
+    const view = $('#view-chat');
+    view.scrollTo({ top: view.scrollHeight, behavior: 'smooth' });
+    // 平滑滚动在长列表里可能被后续渲染打断，700ms 后兜底到真正的底部
+    setTimeout(() => {
+      view.scrollTop = view.scrollHeight;
+      updateScrollButton();
+    }, 700);
+  });
+
   $('#messages').addEventListener('click', (e) => {
     const img = e.target.closest('img');
     if (!img) return;
