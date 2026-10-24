@@ -5,7 +5,7 @@
 
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { readFileSync, existsSync, readdirSync, statSync, appendFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, existsSync, readdirSync, statSync, appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve, relative, extname, dirname } from 'node:path'
 import { createInterface } from 'node:readline'
 import yaml from 'js-yaml'
