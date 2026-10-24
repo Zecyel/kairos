@@ -5,14 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#121316">
   <title>Kairos</title>
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/icons/kairos-icon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/icons/kairos-icon-64.png">
+  <link rel="apple-touch-icon" sizes="256x256" href="assets/icons/kairos-icon-256.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
   <div class="app">
     <!-- 左：导航与索引 -->
     <aside class="rail">
       <div class="rail-head">
-        <div class="brand">Kairos</div>
+        <div class="brand"><img class="brand-icon" src="assets/icons/kairos-icon-64.png" alt=""><span>Kairos</span></div>
         <div class="brand-sub">个人 agent</div>
       </div>
 
@@ -72,7 +76,7 @@
         <div class="content">
           <div class="section-head">
             <div class="label">工作区产物</div>
-            <div class="hint">页面、图片、报告</div>
+            <div class="hint">按目录分组，点开预览</div>
           </div>
           <div class="rows" id="artifact-rows"></div>
         </div>
@@ -140,6 +144,6 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app.js?v=23"></script>
+  <script src="app.js?v=27"></script>
 </body>
 </html>

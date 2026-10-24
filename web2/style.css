@@ -611,3 +611,14 @@ body.col-resizing * { cursor: col-resize !important; }
 }
 
 .composer.dragging-file { outline: 1px dashed var(--line-strong); outline-offset: -6px; border-radius: var(--r-sm); }
+
+/* 品牌图标 */
+.brand { display: flex; align-items: center; gap: 8px; }
+.brand-icon { width: 24px; height: 24px; border-radius: 6px; display: block; }
+
+/* 产物目录树 */
+.artifact-tree .tree-row { border-bottom: 1px solid var(--line); border-radius: 0; }
+.artifact-tree .tree-row:last-child { border-bottom: 0; }
+.artifact-tree .tree-row.file .name { color: var(--dim); }
+.artifact-tree .tree-row.file:hover .name { color: var(--text); }
+.artifact-tree .tree-row.dir { height: 30px; }

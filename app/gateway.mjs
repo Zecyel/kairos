@@ -206,7 +206,7 @@ function artifactKind(name) {
   return 'file'
 }
 
-function listArtifacts(limit = 40) {
+function listArtifacts(limit = 200) {
   const out = []
   for (const root of ['artifacts', 'uploads']) {
     const base = join(WORKSPACE, root)

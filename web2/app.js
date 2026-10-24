@@ -831,13 +831,90 @@ function artifactRow(a, compact) {
   return row;
 }
 
+const ARTIFACT_COLLAPSED_KEY = 'kairos-artifact-collapsed';
+function artifactCollapsed() {
+  try { return new Set(JSON.parse(localStorage.getItem(ARTIFACT_COLLAPSED_KEY) || '[]')) } catch { return new Set() }
+}
+function saveArtifactCollapsed(set) {
+  try { localStorage.setItem(ARTIFACT_COLLAPSED_KEY, JSON.stringify([...set])) } catch { /* ignore */ }
+}
+
+function buildArtifactTree(items) {
+  const root = { path: '', name: '', dirs: [], files: [] };
+  const map = new Map([['', root]]);
+  const ensure = (parts) => {
+    let path = '';
+    let parent = root;
+    for (const part of parts) {
+      path = path ? `${path}/${part}` : part;
+      let node = map.get(path);
+      if (!node) {
+        node = { path, name: part, dirs: [], files: [] };
+        parent.dirs.push(node);
+        map.set(path, node);
+      }
+      parent = node;
+    }
+    return parent;
+  };
+  for (const a of items) {
+    const parts = String(a.path || '').split('/');
+    parts.pop();
+    ensure(parts).files.push(a);
+  }
+  const sort = (node) => {
+    node.dirs.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+    node.files.sort((a, b) => (a.updated < b.updated ? 1 : -1));
+    node.dirs.forEach(sort);
+  };
+  sort(root);
+  return root;
+}
+
+function artifactCount(node) {
+  return node.files.length + node.dirs.reduce((sum, d) => sum + artifactCount(d), 0);
+}
+
 function renderArtifacts() {
   const rows = $('#artifact-rows');
+  rows.className = 'rows artifact-tree';
   rows.innerHTML = '';
   if (!state.artifacts.length) {
     rows.innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">还没有产物</span><span class="row-sub">让它做页面、图片或报告后会出现在这里</span></span></div>';
   } else {
-    for (const a of state.artifacts) rows.appendChild(artifactRow(a, false));
+    const tree = buildArtifactTree(state.artifacts);
+    const collapsed = artifactCollapsed();
+
+    const makeFileRow = (a, depth) => {
+      const row = document.createElement('div');
+      row.className = 'tree-row file';
+      row.style.setProperty('--depth', depth);
+      row.title = a.path;
+      row.innerHTML = `<span class="twisty"><span class="leaf-dot"></span></span><span class="name">${esc(a.name)}</span><span class="date">${formatSize(a.size)}</span>`;
+      row.addEventListener('click', () => openArtifact(a));
+      rows.appendChild(row);
+    };
+
+    const makeDirRow = (node, depth) => {
+      const open = !collapsed.has(node.path);
+      const row = document.createElement('div');
+      row.className = 'tree-row dir';
+      row.style.setProperty('--depth', depth);
+      row.innerHTML = `<span class="twisty">${open ? '▾' : '▸'}</span><span class="name">${esc(node.name)}/</span><span class="count">${artifactCount(node)}</span>`;
+      row.addEventListener('click', () => {
+        const set = artifactCollapsed();
+        if (set.has(node.path)) set.delete(node.path); else set.add(node.path);
+        saveArtifactCollapsed(set);
+        renderArtifacts();
+      });
+      rows.appendChild(row);
+      if (!open) return;
+      for (const child of node.dirs) makeDirRow(child, depth + 1);
+      for (const f of node.files) makeFileRow(f, depth + 1);
+    };
+
+    for (const dir of tree.dirs) makeDirRow(dir, 0);
+    for (const f of tree.files) makeFileRow(f, 0);
   }
   const panel = $('#panel-artifacts');
   panel.innerHTML = '';
