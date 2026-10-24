@@ -1,12 +1,19 @@
 {
+  "id": "/",
   "name": "Kairos",
   "short_name": "Kairos",
+  "description": "Kairos · 个人 agent",
+  "lang": "zh-CN",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "portrait-primary",
   "background_color": "#121316",
   "theme_color": "#121316",
   "icons": [
-    { "src": "assets/icons/kairos-icon-256.png", "sizes": "256x256", "type": "image/png" },
-    { "src": "assets/icons/kairos-icon-512.png", "sizes": "512x512", "type": "image/png" }
+    { "src": "assets/icons/kairos-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/kairos-icon-256.png", "sizes": "256x256", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/kairos-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/kairos-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }
