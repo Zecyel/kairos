@@ -14,6 +14,7 @@ let historyLoading = false;
 let pendingFiles = [];
 const memoryDirCache = new Map();
 const memoryDirLoading = new Set();
+const memoryDirErrors = new Map();
 
 /* ---------------- 基础 ---------------- */
 
@@ -675,12 +676,15 @@ async function loadDirFiles(path, more = false) {
   if (more && cache && !cache.hasMore) return;
   const offset = more && cache ? cache.files.length : 0;
   memoryDirLoading.add(path);
+  memoryDirErrors.delete(path);
   try {
     const res = await api(`api/memory/list?dir=${encodeURIComponent(path)}&limit=60&offset=${offset}`);
     const data = await res.json();
     const files = more && cache ? [...cache.files, ...data.files] : data.files;
     memoryDirCache.set(path, { files, total: data.total, hasMore: !!data.hasMore });
+    memoryDirErrors.delete(path);
   } catch (err) {
+    memoryDirErrors.set(path, err.message);
     toast(err.message);
   } finally {
     memoryDirLoading.delete(path);
@@ -773,6 +777,13 @@ function renderMemoryList() {
       loading.style.setProperty('--depth', depth + 1);
       loading.textContent = '加载中…';
       box.appendChild(loading);
+    } else if (memoryDirErrors.has(node.path)) {
+      const failed = document.createElement('div');
+      failed.className = 'tree-more';
+      failed.style.setProperty('--depth', depth + 1);
+      failed.textContent = '加载失败，点击重试';
+      failed.addEventListener('click', (e) => { e.stopPropagation(); loadDirFiles(node.path); });
+      box.appendChild(failed);
     } else {
       loadDirFiles(node.path);
     }
