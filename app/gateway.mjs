@@ -10,15 +10,16 @@ import { join, resolve, relative, extname, dirname } from 'node:path'
 import { createInterface } from 'node:readline'
 import yaml from 'js-yaml'
 
-const HOME = '/root'
-const WORKSPACE = '/root/.kairos/workspace'
-const DSH_HOME = '/root/.kairos/dsh'
+const HOME = process.env.KAIROS_HOME || '/root'
+const WORKSPACE = process.env.KAIROS_WORKSPACE || '/root/.kairos/workspace'
+const DSH_HOME = process.env.KAIROS_DSH_HOME || '/root/.kairos/dsh'
 const PORT = Number(process.env.KAIROS_GATEWAY_PORT || 4180)
 const MAX_TOKENS = Number(process.env.KAIROS_MAX_TOKENS || 64000)
 const STATE_DIR = join(WORKSPACE, 'state')
 const TRANSCRIPT = join(STATE_DIR, 'chat.jsonl')
 const GATEWAY_LOG = join(STATE_DIR, 'gateway.log')
-const VAULT = '/root/.kairos/vault/secrets.env'
+const VAULT = process.env.KAIROS_VAULT || '/root/.kairos/vault/secrets.env'
+const DSH_BIN = process.env.KAIROS_DSH_BIN || new URL('../node_modules/.bin/dsh', import.meta.url).pathname
 function logLine(message) {
   const line = `[${new Date().toISOString()}] ${message}\n`
   try { mkdirSync(STATE_DIR, { recursive: true }); appendFileSync(GATEWAY_LOG, line) } catch { /* ignore */ }
@@ -291,7 +292,7 @@ class SdkSession {
     this.stderr = ''
   }
 
-  bin() { return join('/root/revolutional-deepseek/node_modules/.bin/dsh') }
+  bin() { return DSH_BIN }
 
   ensure() {
     if (this.ready && this.child) return Promise.resolve()
@@ -311,7 +312,7 @@ class SdkSession {
         DEEPSEEK_API_KEY: readKey(),
         // 容器没有 IPv6 路由；web_fetch 用默认 DNS 顺序会先连 AAAA 然后 ENETUNREACH
         NODE_OPTIONS: [process.env.NODE_OPTIONS, '--dns-result-order=ipv4first', '--unhandled-rejections=warn'].filter(Boolean).join(' '),
-        PATH: '/root/.nvm/versions/node/v24.22.0/bin:' + (process.env.PATH || ''),
+        PATH: dirname(process.execPath) + ':' + (process.env.PATH || ''),
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     })
