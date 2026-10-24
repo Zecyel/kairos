@@ -414,18 +414,21 @@ class SdkSession {
     }, delay)
   }
 
-  async prompt(text) {
+  async prompt(text, images = []) {
     await this.ensure()
+    const contentBlocks = []
+    if (text) contentBlocks.push({ type: 'text', text })
+    for (const img of images) {
+      if (img && img.data) contentBlocks.push({ type: 'image', data: img.data, mimeType: img.mimeType })
+    }
+    if (!contentBlocks.length) throw new Error('空消息')
     const done = new Promise((resolvePromise, reject) => {
       this.live = { resolve: resolvePromise, reject, texts: [], usage: null, endReason: null }
       this.liveDone = false
       this.deadline = 0
     })
     done.catch(() => {})
-    await this.request('session/prompt', {
-      sessionId: this.sessionId,
-      contentBlocks: [{ type: 'text', text }],
-    })
+    await this.request('session/prompt', { sessionId: this.sessionId, contentBlocks })
     return done
   }
 
@@ -512,13 +515,50 @@ async function handle(req, res) {
   if (path === '/api/turn' && req.method === 'POST') {
     if (busy) return json(res, 409, { error: '上一条还在处理' })
     let payload
-    try { payload = JSON.parse((await readBody(req)).toString('utf8')) } catch { return json(res, 400, { error: 'bad request' }) }
+    try { payload = JSON.parse((await readBody(req, 48 * 1024 * 1024)).toString('utf8')) } catch { return json(res, 400, { error: 'bad request' }) }
     const text = String(payload.text || '').trim()
-    if (!text) return json(res, 400, { error: '空消息' })
+    const rawFiles = [
+      ...(Array.isArray(payload.files) ? payload.files : []),
+      ...(Array.isArray(payload.images) ? payload.images : []),
+    ].slice(0, 10)
+    if (!text && !rawFiles.length) return json(res, 400, { error: '空消息' })
+
+    const imageExt = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }
+    const images = []
+    const attachments = []
+    const uploadDir = join(WORKSPACE, 'uploads')
+    try { mkdirSync(uploadDir, { recursive: true }) } catch { /* ignore */ }
+    for (const raw of rawFiles) {
+      const mimeType = String(raw?.mimeType || '').toLowerCase().slice(0, 100)
+      const data = String(raw?.data || '')
+      if (!data) continue
+      let buf
+      try { buf = Buffer.from(data, 'base64') } catch { continue }
+      if (!buf.length || buf.length > 25 * 1024 * 1024) continue
+      const isImage = !!imageExt[mimeType]
+      let ext = imageExt[mimeType]
+      if (!ext) {
+        const nameExt = /(\.[a-zA-Z0-9]{1,8})$/.exec(String(raw?.name || ''))
+        ext = nameExt ? nameExt[1].slice(1).toLowerCase() : 'bin'
+      }
+      const filename = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
+      const rel = `uploads/${filename}`
+      try { writeFileSync(join(uploadDir, filename), buf) } catch { continue }
+      const name = String(raw?.name || filename).slice(0, 160)
+      attachments.push({ path: rel, mimeType: mimeType || 'application/octet-stream', name, size: buf.length, kind: isImage ? 'image' : 'file' })
+      if (isImage) images.push({ data, mimeType })
+    }
+    if (!text && !attachments.length) return json(res, 400, { error: '没有可用的附件' })
+
+    let textForModel = text
+    if (attachments.length) {
+      const lines = attachments.map((a) => `- ${a.kind === 'image' ? '图片' : '文件'}：${a.path}（${a.mimeType}，${a.size} 字节）`)
+      textForModel = `${text ? text + '\n\n' : ''}[用户附件，工作区相对路径]\n${lines.join('\n')}\n（图片已作为图片内容提供；其他文件请按路径用工具读取/处理。）`
+    }
 
     busy = true
     busySince = Date.now()
-    appendTranscript({ ts: new Date().toISOString(), role: 'user', text })
+    appendTranscript({ ts: new Date().toISOString(), role: 'user', text, attachments })
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' })
     const write = (obj) => { if (!res.writableEnded && !res.destroyed) { try { res.write(JSON.stringify(obj) + '\n') } catch { /* ignore */ } } }
     write({ type: 'start' })
@@ -529,7 +569,7 @@ async function handle(req, res) {
       let r
       let crashRetry = false
       while (true) {
-        try { r = await session.prompt(text); break }
+        try { r = await session.prompt(textForModel, images); break }
         catch (err) {
           if (!crashRetry && /SDK 进程退出/.test(err.message)) {
             crashRetry = true

@@ -561,3 +561,53 @@ body.col-resizing * { cursor: col-resize !important; }
 .md-preview h3 { font-size: 13px; color: var(--dim); margin: 1.2em 0 .4em; }
 .md-preview > :first-child { margin-top: 0; }
 .md-preview img { cursor: default; }
+
+/* 附件 */
+.composer { position: relative; }
+.attachments {
+  width: min(var(--col), 100%);
+  display: flex; flex-wrap: wrap; gap: 8px;
+  padding: 2px 0 8px;
+}
+.attachments.hidden { display: none; }
+.attachment {
+  position: relative; display: flex; align-items: center; gap: 7px;
+  border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--surface); padding: 5px 8px; font-size: 11.5px; color: var(--dim);
+  max-width: 220px;
+}
+.attachment img { width: 44px; height: 44px; object-fit: cover; border-radius: 3px; display: block; }
+.attachment .file-icon {
+  width: 30px; height: 30px; border-radius: 3px; border: 1px solid var(--line);
+  display: grid; place-items: center; font-family: var(--mono); font-size: 8.5px; color: var(--faint);
+  text-transform: uppercase; flex: none;
+}
+.attachment .meta { min-width: 0; }
+.attachment .name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 11.5px; }
+.attachment .size { font-family: var(--mono); font-size: 9px; color: var(--faint); }
+.attachment .remove {
+  position: absolute; top: -6px; right: -6px;
+  width: 16px; height: 16px; border-radius: 50%;
+  background: var(--raise); border: 1px solid var(--line-strong);
+  color: var(--faint); font-size: 11px; line-height: 1;
+  display: grid; place-items: center;
+}
+.attachment .remove:hover { color: var(--text); }
+.msg-media { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.msg-media img { max-width: 180px; max-height: 180px; border-radius: 4px; border: 1px solid var(--line); cursor: zoom-in; }
+.attachment-file {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px;
+  font-size: 11.5px; color: var(--dim); cursor: pointer; max-width: 220px;
+}
+.attachment-file:hover { border-color: var(--line-strong); color: var(--text); }
+.attachment-file .ext { font-family: var(--mono); font-size: 8.5px; color: var(--faint); text-transform: uppercase; }
+@media (max-width: 820px) {
+  .composer-inner { grid-template-columns: 40px minmax(0, 1fr) 40px; }
+  .msg-media img { max-width: 140px; max-height: 140px; }
+}
+@media (min-width: 821px) {
+  .composer-inner { grid-template-columns: 34px minmax(0, 1fr) 34px; }
+}
+
+.composer.dragging-file { outline: 1px dashed var(--line-strong); outline-offset: -6px; border-radius: var(--r-sm); }

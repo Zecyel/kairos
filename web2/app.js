@@ -11,6 +11,7 @@ let lastKey = '';
 let olderLoaded = false;
 let hasOlderHistory = false;
 let historyLoading = false;
+let pendingFiles = [];
 const memoryDirCache = new Map();
 const memoryDirLoading = new Set();
 
@@ -276,8 +277,16 @@ function renderMessages(force = false) {
     wrap.appendChild(time);
     const body = document.createElement('div');
     body.className = 'body';
-    if (m.role === 'user') body.textContent = m.text;
-    else body.innerHTML = markdown(m.text);
+    if (m.role === 'user') {
+      if (Array.isArray(m.attachments) && m.attachments.length) renderUserAttachments(body, m.attachments);
+      if (m.text) {
+        const t = document.createElement('span');
+        t.textContent = m.text;
+        body.appendChild(t);
+      }
+    } else {
+      body.innerHTML = markdown(m.text);
+    }
     wrap.appendChild(body);
     box.appendChild(wrap);
   }
@@ -308,6 +317,125 @@ async function loadOlderHistory() {
   } finally {
     historyLoading = false;
     renderMessages(true);
+  }
+}
+
+function attachmentUrl(a) {
+  return a.preview || (a.path ? `api/file?path=${encodeURIComponent(a.path)}` : '');
+}
+
+function fileExt(name) {
+  const m = /\.([a-zA-Z0-9]{1,8})$/.exec(String(name || ''));
+  return m ? m[1].toLowerCase() : 'file';
+}
+
+function formatSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n > 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n > 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${n} B`;
+}
+
+function renderUserAttachments(body, list) {
+  const media = document.createElement('div');
+  media.className = 'msg-media';
+  for (const a of list) {
+    const isImage = a.kind === 'image' || String(a.mimeType || '').startsWith('image/');
+    if (isImage) {
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.alt = a.name || '图片';
+      img.src = attachmentUrl(a);
+      media.appendChild(img);
+    } else {
+      const chip = document.createElement('span');
+      chip.className = 'attachment-file';
+      chip.dataset.path = a.path || '';
+      chip.dataset.name = a.name || '';
+      chip.dataset.mime = a.mimeType || '';
+      chip.innerHTML = `<span class="ext">${esc(fileExt(a.name))}</span><span>${esc(a.name || '文件')}</span>`;
+      media.appendChild(chip);
+    }
+  }
+  body.appendChild(media);
+}
+
+function renderPendingFiles() {
+  const box = $('#attachments');
+  if (!box) return;
+  box.innerHTML = '';
+  box.classList.toggle('hidden', !pendingFiles.length);
+  for (const f of pendingFiles) {
+    const item = document.createElement('div');
+    item.className = 'attachment';
+    if (f.isImage) {
+      item.innerHTML = `<img src="${f.dataUrl}" alt="${esc(f.name)}"><div class="meta"><span class="name">${esc(f.name)}</span><span class="size">${formatSize(f.size)}</span></div>`;
+    } else {
+      item.innerHTML = `<div class="file-icon">${esc(fileExt(f.name))}</div><div class="meta"><span class="name">${esc(f.name)}</span><span class="size">${formatSize(f.size)}</span></div>`;
+    }
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.className = 'remove';
+    rm.textContent = '×';
+    rm.addEventListener('click', () => { pendingFiles = pendingFiles.filter((x) => x.id !== f.id); renderPendingFiles(); syncSendState(); });
+    item.appendChild(rm);
+    box.appendChild(item);
+  }
+  syncSendState();
+}
+
+function readFileAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(reader.error || new Error('读取失败'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function addFiles(fileList) {
+  const files = [...(fileList || [])].filter((f) => f && f.size > 0);
+  for (const file of files) {
+    if (pendingFiles.length >= 10) { toast('最多 10 个附件'); break }
+    if (file.size > 25 * 1024 * 1024) { toast(`${file.name} 超过 25MB`); continue }
+    try {
+      const dataUrl = await readFileAsDataURL(file);
+      const comma = dataUrl.indexOf(',');
+      pendingFiles.push({
+        id: Math.random().toString(36).slice(2),
+        name: file.name || '文件',
+        mimeType: file.type || 'application/octet-stream',
+        size: file.size,
+        dataUrl,
+        base64: dataUrl.slice(comma + 1),
+        isImage: String(file.type || '').startsWith('image/'),
+      });
+    } catch (err) {
+      toast(`读取 ${file.name} 失败`);
+    }
+  }
+  renderPendingFiles();
+}
+
+function clearPendingFiles() {
+  pendingFiles = [];
+  renderPendingFiles();
+}
+
+function openAttachment(path, name, mime) {
+  if (!path) return;
+  $('#modal-title').textContent = name || path;
+  const content = $('#modal-content');
+  content.innerHTML = '<div class="hint">加载中…</div>';
+  $('#modal').classList.remove('hidden');
+  const url = `api/file?path=${encodeURIComponent(path)}`;
+  if (String(mime || '').startsWith('text/') || /(^|\/)(json|markdown|xml|csv)$/.test(mime || '')) {
+    fetch(url, { credentials: 'same-origin' })
+      .then((r) => r.text())
+      .then((t) => { content.innerHTML = `<pre>${esc(t.slice(0, 20000))}</pre>` })
+      .catch(() => { content.innerHTML = '<div class="hint">读取失败</div>' });
+  } else {
+    content.innerHTML = `<div class="hint">${esc(mime || '文件')} · ${esc(name || path)}</div><p><a href="${url}" target="_blank" rel="noopener">打开/下载</a></p>`;
   }
 }
 
@@ -427,16 +555,23 @@ async function loadState() {
 function syncSendState() {
   const input = $('#input');
   const btn = $('#send');
-  if (btn) btn.disabled = sending || !input.value.trim();
+  if (btn) btn.disabled = sending || (!input.value.trim() && !pendingFiles.length);
+  const attach = $('#attach');
+  if (attach) attach.disabled = sending;
 }
 
-async function sendTurn(text) {
+async function sendTurn(text, files = []) {
   if (sending) return;
   sending = true;
   $('#send').classList.add('sending');
   syncSendState();
 
-  const userMsg = { ts: new Date().toISOString(), role: 'user', text, pending: true };
+  const attachments = files.map((f) => ({
+    name: f.name, mimeType: f.mimeType, size: f.size,
+    kind: f.isImage ? 'image' : 'file',
+    preview: f.dataUrl,
+  }));
+  const userMsg = { ts: new Date().toISOString(), role: 'user', text, pending: true, attachments };
   state.transcript.push(userMsg);
   state.session = { ...(state.session || {}), busy: true, busySince: Date.now() };
   renderMessages(true);
@@ -448,7 +583,10 @@ async function sendTurn(text) {
     const res = await api('api/turn', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({
+        text,
+        files: files.map((f) => ({ name: f.name, mimeType: f.mimeType, data: f.base64 })),
+      }),
     });
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -483,6 +621,7 @@ async function sendTurn(text) {
     const body = pendingBubble()?.querySelector('.body');
     if (body) body.innerHTML = `<span class="error">${esc(err.message)}</span>`;
     toast(err.message);
+    if (files.length) { pendingFiles = [...files]; renderPendingFiles(); }
   } finally {
     sending = false;
     $('#send').classList.remove('sending');
@@ -1005,11 +1144,33 @@ async function init() {
     e.preventDefault();
     const input = $('#input');
     const text = input.value.trim();
-    if (!text || sending) return;
+    if (sending || (!text && !pendingFiles.length)) return;
+    const files = pendingFiles.slice();
     input.value = '';
     input.style.height = 'auto';
+    clearPendingFiles();
     syncSendState();
-    sendTurn(text);
+    sendTurn(text, files);
+  });
+
+  $('#attach').addEventListener('click', () => $('#file-input').click());
+  $('#file-input').addEventListener('change', (e) => {
+    addFiles(e.target.files);
+    e.target.value = '';
+  });
+  document.addEventListener('paste', (e) => {
+    const files = [...(e.clipboardData?.files || [])];
+    if (!files.length) return;
+    e.preventDefault();
+    addFiles(files);
+  });
+  const composer = $('#composer');
+  composer.addEventListener('dragover', (e) => { e.preventDefault(); composer.classList.add('dragging-file'); });
+  composer.addEventListener('dragleave', () => composer.classList.remove('dragging-file'));
+  composer.addEventListener('drop', (e) => {
+    e.preventDefault();
+    composer.classList.remove('dragging-file');
+    if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files);
   });
   $('#input').addEventListener('input', () => {
     applyInputHeight();
@@ -1042,6 +1203,8 @@ async function init() {
   });
 
   $('#messages').addEventListener('click', (e) => {
+    const chip = e.target.closest('.attachment-file');
+    if (chip) { openAttachment(chip.dataset.path, chip.dataset.name, chip.dataset.mime); return; }
     const img = e.target.closest('img');
     if (!img) return;
     $('#modal-title').textContent = img.alt ? `图片 · ${img.alt}` : '图片';
