@@ -1326,4 +1326,10 @@ async function init() {
   schedulePoll();
 }
 
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => { /* 安装性可选，失败不影响使用 */ });
+  });
+}
+
 init();
