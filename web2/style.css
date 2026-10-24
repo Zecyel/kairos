@@ -554,3 +554,10 @@ body.col-resizing * { cursor: col-resize !important; }
 }
 .tree-more { cursor: pointer; }
 .tree-more:hover { color: var(--text); }
+
+/* 产物 Markdown 预览 */
+.md-preview { font-size: 14px; line-height: 1.75; max-width: 760px; }
+.md-preview h2 { font-size: 18px; margin: 0 0 10px; }
+.md-preview h3 { font-size: 13px; color: var(--dim); margin: 1.2em 0 .4em; }
+.md-preview > :first-child { margin-top: 0; }
+.md-preview img { cursor: default; }

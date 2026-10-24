@@ -21,11 +21,24 @@ function attr(v) {
   return String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function resolveImg(src) {
+function normalizePath(path) {
+  const out = [];
+  for (const part of String(path).split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') out.pop();
+    else out.push(part);
+  }
+  return out.join('/');
+}
+
+function resolveImg(src, baseDir = '') {
   const raw = String(src).replace(/&amp;/g, '&');
   if (/^(https?:|data:|blob:|\/)/i.test(raw)) return raw;
-  return `api/file?path=${encodeURIComponent(raw)}`;
+  const joined = baseDir ? `${baseDir.replace(/\/$/, '')}/${raw}` : raw;
+  return `api/file?path=${encodeURIComponent(normalizePath(joined))}`;
 }
+
+let mdBaseDir = '';
 
 function inline(s) {
   let out = esc(s);
@@ -33,7 +46,7 @@ function inline(s) {
   // 图片必须在链接之前处理，否则会被拆成 "!" + 链接
   out = out.replace(/!\[([^\]]*)\]\(\s*([^)\s]*)(?:\s+["'][^"']*["'])?\s*\)/g, (m, alt, src) => {
     if (!src) return m;
-    return `<img loading="lazy" src="${attr(resolveImg(src))}" alt="${attr(alt)}">`;
+    return `<img loading="lazy" src="${attr(resolveImg(src, mdBaseDir))}" alt="${attr(alt)}">`;
   });
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (m, text, href) => {
@@ -45,7 +58,10 @@ function inline(s) {
   return out;
 }
 
-function markdown(src) {
+function markdown(src, baseDir = '') {
+  const prevBase = mdBaseDir;
+  mdBaseDir = baseDir;
+  try {
   const lines = String(src).split('\n');
   const out = [];
   let list = null;
@@ -154,6 +170,9 @@ function markdown(src) {
   }
   flush();
   return out.join('');
+  } finally {
+    mdBaseDir = prevBase;
+  }
 }
 
 function fmtTime(ts) {
@@ -707,7 +726,13 @@ function openArtifact(a) {
     content.innerHTML = `<img src="${a.url}" alt="${esc(a.name)}">`;
   } else if (a.kind === 'html') {
     content.innerHTML = `<iframe class="preview" src="${a.url}" sandbox="allow-scripts"></iframe>`;
-  } else if (a.kind === 'text' || a.kind === 'markdown') {
+  } else if (a.kind === 'markdown') {
+    const baseDir = a.path.includes('/') ? a.path.slice(0, a.path.lastIndexOf('/')) : '';
+    fetch(a.url, { credentials: 'same-origin' })
+      .then((r) => r.text())
+      .then((t) => { content.innerHTML = `<div class="body md-preview">${markdown(t.slice(0, 200000), baseDir)}</div>` })
+      .catch(() => { content.innerHTML = '<div class="hint">读取失败</div>' });
+  } else if (a.kind === 'text') {
     fetch(a.url, { credentials: 'same-origin' })
       .then((r) => r.text())
       .then((t) => { content.innerHTML = `<pre>${esc(t.slice(0, 20000))}</pre>` })
