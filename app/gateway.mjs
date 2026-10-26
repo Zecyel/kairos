@@ -5,8 +5,8 @@
 
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { readFileSync, existsSync, readdirSync, statSync, appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
-import { join, resolve, relative, extname, dirname } from 'node:path'
+import { readFileSync, existsSync, readdirSync, statSync, appendFileSync, mkdirSync, writeFileSync, createReadStream } from 'node:fs'
+import { join, resolve, relative, extname, dirname, basename } from 'node:path'
 import { createInterface } from 'node:readline'
 import yaml from 'js-yaml'
 
@@ -57,6 +57,10 @@ const MIME = {
   '.gif': 'image/gif', '.html': 'text/html; charset=utf-8', '.md': 'text/markdown; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8', '.json': 'application/json; charset=utf-8',
   '.pdf': 'application/pdf', '.svg': 'image/svg+xml',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.m4v': 'video/mp4', '.ogv': 'video/ogg',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.flac': 'audio/flac',
+  '.zip': 'application/zip', '.gz': 'application/gzip', '.tar': 'application/x-tar', '.7z': 'application/x-7z-compressed',
+  '.csv': 'text/csv; charset=utf-8', '.yaml': 'text/yaml; charset=utf-8', '.yml': 'text/yaml; charset=utf-8',
 }
 
 function parseDoc(text) {
@@ -199,6 +203,8 @@ function listSkills() {
 function artifactKind(name) {
   const ext = extname(name).toLowerCase()
   if (['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'].includes(ext)) return 'image'
+  if (['.mp4', '.webm', '.mov', '.m4v', '.ogv'].includes(ext)) return 'video'
+  if (['.mp3', '.wav', '.ogg', '.m4a', '.flac'].includes(ext)) return 'audio'
   if (['.html', '.htm'].includes(ext)) return 'html'
   if (['.md', '.markdown'].includes(ext)) return 'markdown'
   if (['.txt', '.json', '.csv', '.log', '.yaml', '.yml'].includes(ext)) return 'text'
@@ -509,8 +515,38 @@ async function handle(req, res) {
     if (!abs.startsWith(resolve(WORKSPACE) + '/') || !existsSync(abs) || !statSync(abs).isFile()) {
       return json(res, 404, { error: 'not found' })
     }
-    res.writeHead(200, { 'Content-Type': MIME[extname(abs).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'private, max-age=60' })
-    return res.end(readFileSync(abs))
+    const st = statSync(abs)
+    const total = st.size
+    const type = MIME[extname(abs).toLowerCase()] || 'application/octet-stream'
+    const download = url.searchParams.get('download') === '1'
+    const filename = basename(abs).replace(/["\r\n]/g, '')
+    const baseHeaders = {
+      'Content-Type': type,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'private, max-age=60',
+      'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${filename}"`,
+    }
+    const range = req.headers.range
+    if (range) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(String(range))
+      if (!m) {
+        res.writeHead(416, { ...baseHeaders, 'Content-Range': `bytes */${total}` })
+        return res.end()
+      }
+      let start = m[1] ? Number(m[1]) : 0
+      let end = m[2] ? Number(m[2]) : total - 1
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= total) {
+        res.writeHead(416, { ...baseHeaders, 'Content-Range': `bytes */${total}` })
+        return res.end()
+      }
+      end = Math.min(end, total - 1)
+      res.writeHead(206, { ...baseHeaders, 'Content-Range': `bytes ${start}-${end}/${total}`, 'Content-Length': end - start + 1 })
+      if (req.method === 'HEAD') return res.end()
+      return createReadStream(abs, { start, end }).pipe(res)
+    }
+    res.writeHead(200, { ...baseHeaders, 'Content-Length': total })
+    if (req.method === 'HEAD') return res.end()
+    return createReadStream(abs).pipe(res)
   }
 
   if (path === '/api/turn' && req.method === 'POST') {

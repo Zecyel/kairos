@@ -944,30 +944,41 @@ function renderPanelMemory() {
   }
 }
 
+function artifactActions(a) {
+  const sep = a.url.includes('?') ? '&' : '?';
+  const downloadUrl = `${a.url}${sep}download=1`;
+  return `<div class="artifact-actions"><a href="${attr(a.url)}" target="_blank" rel="noopener">新窗口打开</a><a href="${attr(downloadUrl)}">下载</a></div>`;
+}
+
 function openArtifact(a) {
   $('#modal-title').textContent = a.path;
   const content = $('#modal-content');
   content.innerHTML = '<div class="hint">加载中…</div>';
   $('#modal').classList.remove('hidden');
   if (a.kind === 'image') {
-    content.innerHTML = `<img src="${a.url}" alt="${esc(a.name)}">`;
+    content.innerHTML = `<img src="${attr(a.url)}" alt="${attr(a.name)}">${artifactActions(a)}`;
+  } else if (a.kind === 'video') {
+    content.innerHTML = `<video class="media-preview" controls preload="metadata" playsinline src="${attr(a.url)}"></video>
+      <p class="hint">如果无法播放这种编码，可以直接下载。</p>${artifactActions(a)}`;
+  } else if (a.kind === 'audio') {
+    content.innerHTML = `<audio class="media-preview audio" controls preload="metadata" src="${attr(a.url)}"></audio>${artifactActions(a)}`;
   } else if (a.kind === 'html') {
-    content.innerHTML = `<iframe class="preview" src="${a.url}" sandbox="allow-scripts"></iframe>`;
+    content.innerHTML = `<iframe class="preview" src="${attr(a.url)}" sandbox="allow-scripts"></iframe>${artifactActions(a)}`;
   } else if (a.kind === 'markdown') {
     const baseDir = a.path.includes('/') ? a.path.slice(0, a.path.lastIndexOf('/')) : '';
     fetch(a.url, { credentials: 'same-origin' })
       .then((r) => r.text())
-      .then((t) => { content.innerHTML = `<div class="body md-preview">${markdown(t.slice(0, 200000), baseDir)}</div>` })
-      .catch(() => { content.innerHTML = '<div class="hint">读取失败</div>' });
+      .then((t) => { content.innerHTML = `<div class="body md-preview">${markdown(t.slice(0, 200000), baseDir)}</div>${artifactActions(a)}` })
+      .catch(() => { content.innerHTML = `<div class="hint">读取失败</div>${artifactActions(a)}` });
   } else if (a.kind === 'text') {
     fetch(a.url, { credentials: 'same-origin' })
       .then((r) => r.text())
-      .then((t) => { content.innerHTML = `<pre>${esc(t.slice(0, 20000))}</pre>` })
-      .catch(() => { content.innerHTML = '<div class="hint">读取失败</div>' });
+      .then((t) => { content.innerHTML = `<pre>${esc(t.slice(0, 20000))}</pre>${artifactActions(a)}` })
+      .catch(() => { content.innerHTML = `<div class="hint">读取失败</div>${artifactActions(a)}` });
   } else if (a.kind === 'pdf') {
-    content.innerHTML = `<iframe class="preview" src="${a.url}"></iframe>`;
+    content.innerHTML = `<iframe class="preview" src="${attr(a.url)}"></iframe>${artifactActions(a)}`;
   } else {
-    content.innerHTML = `<pre>${esc(a.name)} · ${a.size} B</pre>`;
+    content.innerHTML = `<div class="hint">${esc(a.mime || '文件')} · ${formatSize(a.size)}</div>${artifactActions(a)}`;
   }
 }
 
