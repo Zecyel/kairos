@@ -394,23 +394,45 @@ function readFileAsDataURL(file) {
   });
 }
 
+async function prepareFile(file) {
+  const isImage = String(file.type || '').startsWith('image/');
+  const base = { id: Math.random().toString(36).slice(2), name: file.name || '文件' };
+  // 图片统一重编码：去 EXIF、修掉部分安卓长截图损坏的元数据，并限制最大边。
+  if (isImage && !['image/gif', 'image/svg+xml'].includes(file.type)) {
+    try {
+      const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      const maxSide = 4096;
+      const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      await bitmap.close?.();
+      const outType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+      const dataUrl = canvas.toDataURL(outType, 0.9);
+      const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+      return { ...base, mimeType: outType, size: Math.round((base64.length * 3) / 4), dataUrl, base64, isImage: true, normalized: true };
+    } catch { /* 解码失败则走原始数据 */ }
+  }
+  const dataUrl = await readFileAsDataURL(file);
+  return {
+    ...base,
+    mimeType: file.type || 'application/octet-stream',
+    size: file.size,
+    dataUrl,
+    base64: dataUrl.slice(dataUrl.indexOf(',') + 1),
+    isImage,
+    normalized: false,
+  };
+}
+
 async function addFiles(fileList) {
   const files = [...(fileList || [])].filter((f) => f && f.size > 0);
   for (const file of files) {
     if (pendingFiles.length >= 10) { toast('最多 10 个附件'); break }
     if (file.size > 25 * 1024 * 1024) { toast(`${file.name} 超过 25MB`); continue }
     try {
-      const dataUrl = await readFileAsDataURL(file);
-      const comma = dataUrl.indexOf(',');
-      pendingFiles.push({
-        id: Math.random().toString(36).slice(2),
-        name: file.name || '文件',
-        mimeType: file.type || 'application/octet-stream',
-        size: file.size,
-        dataUrl,
-        base64: dataUrl.slice(comma + 1),
-        isImage: String(file.type || '').startsWith('image/'),
-      });
+      pendingFiles.push(await prepareFile(file));
     } catch (err) {
       toast(`读取 ${file.name} 失败`);
     }
@@ -586,7 +608,7 @@ async function sendTurn(text, files = []) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         text,
-        files: files.map((f) => ({ name: f.name, mimeType: f.mimeType, data: f.base64 })),
+        files: files.map((f) => ({ name: f.name, mimeType: f.mimeType, data: f.base64, normalized: !!f.normalized })),
       }),
     });
     const reader = res.body.getReader();

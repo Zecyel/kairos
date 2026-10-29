@@ -3,7 +3,7 @@
 // - 给前端提供同源 /api：state / history / turn / memory / artifacts / file
 // - 记忆、技能、AGENTS.md 都在 workspace + DSH_HOME 里，由 dsh 自己读写
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { readFileSync, existsSync, readdirSync, statSync, appendFileSync, mkdirSync, writeFileSync, createReadStream } from 'node:fs'
 import { join, resolve, relative, extname, dirname, basename } from 'node:path'
@@ -198,6 +198,24 @@ function listSkills() {
       return { name: String(data.name || e.name), description: String(data.description || ''), whenToUse: String(data.whenToUse || '') }
     })
     .filter(Boolean)
+}
+
+function normalizeImage(buf, mimeType) {
+  if (mimeType === 'image/gif' || mimeType === 'image/svg+xml') return null
+  const outPng = mimeType === 'image/png'
+  const args = [
+    '-hide_banner', '-loglevel', 'error',
+    '-i', 'pipe:0',
+    '-map_metadata', '-1',
+    '-vf', "scale='min(4096,iw)':-2",
+    '-frames:v', '1',
+    '-f', 'image2pipe', '-vcodec', outPng ? 'png' : 'mjpeg',
+    ...(outPng ? [] : ['-q:v', '2']),
+    'pipe:1',
+  ]
+  const r = spawnSync(process.env.KAIROS_FFMPEG || 'ffmpeg', args, { input: buf, maxBuffer: 80 * 1024 * 1024 })
+  if (r.error || r.status !== 0 || !r.stdout || !r.stdout.length) return null
+  return { buf: r.stdout, mimeType: outPng ? 'image/png' : 'image/jpeg' }
 }
 
 function artifactKind(name) {
@@ -566,12 +584,18 @@ async function handle(req, res) {
     const uploadDir = join(WORKSPACE, 'uploads')
     try { mkdirSync(uploadDir, { recursive: true }) } catch { /* ignore */ }
     for (const raw of rawFiles) {
-      const mimeType = String(raw?.mimeType || '').toLowerCase().slice(0, 100)
+      let mimeType = String(raw?.mimeType || '').toLowerCase().slice(0, 100)
       const data = String(raw?.data || '')
       if (!data) continue
       let buf
       try { buf = Buffer.from(data, 'base64') } catch { continue }
       if (!buf.length || buf.length > 25 * 1024 * 1024) continue
+      // 图片兜底：客户端没成功规范化（或非 Web 客户端）时，服务端去 EXIF/重编码，
+      // 避免安卓长截图这类 malformed JPEG 被模型拒绝。
+      if (mimeType.startsWith('image/') && raw?.normalized !== true) {
+        const norm = normalizeImage(buf, mimeType)
+        if (norm) { buf = norm.buf; mimeType = norm.mimeType }
+      }
       const isImage = !!imageExt[mimeType]
       let ext = imageExt[mimeType]
       if (!ext) {
@@ -583,7 +607,7 @@ async function handle(req, res) {
       try { writeFileSync(join(uploadDir, filename), buf) } catch { continue }
       const name = String(raw?.name || filename).slice(0, 160)
       attachments.push({ path: rel, mimeType: mimeType || 'application/octet-stream', name, size: buf.length, kind: isImage ? 'image' : 'file' })
-      if (isImage) images.push({ data, mimeType })
+      if (isImage) images.push({ data: buf.toString('base64'), mimeType })
     }
     if (!text && !attachments.length) return json(res, 400, { error: '没有可用的附件' })
 
@@ -636,7 +660,11 @@ async function handle(req, res) {
       write({ type: 'done', ms: Date.now() - t0, usage: r.usage || null })
     } catch (err) {
       logLine(`turn error: ${err.message}`)
-      write({ type: 'error', message: err.message })
+      let errMsg = err.message
+      if (/Unsupported or malformed image/i.test(errMsg)) {
+        errMsg = '图片格式无法识别（可能是截图元数据损坏）。已自动尝试修复，若仍失败请重新截图或换一张图片发送。'
+      }
+      write({ type: 'error', message: errMsg })
     } finally {
       clearInterval(heartbeat)
       busy = false
