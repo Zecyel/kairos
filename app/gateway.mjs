@@ -613,6 +613,38 @@ async function handle(req, res) {
     return createReadStream(abs).pipe(res)
   }
 
+  if (path === '/api/upload' && req.method === 'POST') {
+    let payload
+    try { payload = JSON.parse((await readBody(req, 48 * 1024 * 1024)).toString('utf8')) } catch { return json(res, 400, { error: 'bad request' }) }
+    const rawFiles = (Array.isArray(payload.files) ? payload.files : []).slice(0, 10)
+    if (!rawFiles.length) return json(res, 400, { error: '没有文件' })
+    const uploadDir = join(WORKSPACE, 'uploads')
+    try { mkdirSync(uploadDir, { recursive: true }) } catch { /* ignore */ }
+    const saved = []
+    for (const raw of rawFiles) {
+      const data = String(raw?.data || '')
+      if (!data) continue
+      let buf
+      try { buf = Buffer.from(data, 'base64') } catch { continue }
+      if (!buf.length || buf.length > 25 * 1024 * 1024) continue
+      const mimeType = String(raw?.mimeType || '').toLowerCase().slice(0, 100) || 'application/octet-stream'
+      let ext = ''
+      const nameExt = /(\.[a-zA-Z0-9]{1,8})$/.exec(String(raw?.name || ''))
+      if (nameExt) ext = nameExt[1].slice(1).toLowerCase()
+      if (!ext) {
+        const byMime = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'application/pdf': 'pdf' }
+        ext = byMime[mimeType] || 'bin'
+      }
+      const filename = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
+      const rel = `uploads/${filename}`
+      try { writeFileSync(join(uploadDir, filename), buf) } catch { continue }
+      const name = String(raw?.name || filename).slice(0, 160)
+      saved.push({ path: rel, name, size: buf.length, mimeType })
+    }
+    if (!saved.length) return json(res, 400, { error: '没有可保存的文件' })
+    return json(res, 200, { files: saved })
+  }
+
   if (path === '/api/turn' && req.method === 'POST') {
     if (busy) return json(res, 409, { error: '上一条还在处理' })
     let payload

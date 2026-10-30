@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/kairos-icon-192.png">
   <link rel="apple-touch-icon" sizes="256x256" href="assets/icons/kairos-icon-256.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
   <div class="app">
@@ -81,8 +81,10 @@
           <div class="section-head">
             <div class="label">工作区产物</div>
             <div class="hint">按目录分组，点开预览</div>
+            <button type="button" class="mini" id="artifact-upload">上传文件</button>
           </div>
           <div class="rows" id="artifact-rows"></div>
+          <input type="file" id="artifact-file-input" multiple hidden>
         </div>
       </section>
 
@@ -148,6 +150,6 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app.js?v=33"></script>
+  <script src="app.js?v=34"></script>
 </body>
 </html>

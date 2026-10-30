@@ -972,6 +972,34 @@ function artifactActions(a) {
   return `<div class="artifact-actions"><a href="${attr(a.url)}" target="_blank" rel="noopener">新窗口打开</a><a href="${attr(downloadUrl)}">下载</a></div>`;
 }
 
+async function uploadArtifactFiles(fileList) {
+  const files = [...(fileList || [])].filter((f) => f && f.size > 0);
+  if (!files.length) return;
+  if (files.length > 10) { toast('一次最多上传 10 个文件'); return }
+  const btn = $('#artifact-upload');
+  if (btn) { btn.disabled = true; btn.textContent = '上传中…'; }
+  try {
+    const payload = [];
+    for (const file of files) {
+      if (file.size > 25 * 1024 * 1024) { toast(`${file.name} 超过 25MB，已跳过`); continue }
+      const dataUrl = await readFileAsDataURL(file);
+      payload.push({ name: file.name || '文件', mimeType: file.type || 'application/octet-stream', data: dataUrl.slice(dataUrl.indexOf(',') + 1) });
+    }
+    if (!payload.length) return;
+    await api('api/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ files: payload }),
+    });
+    toast(`已上传 ${payload.length} 个文件到 uploads/`);
+    await loadState();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '上传文件'; }
+  }
+}
+
 function openArtifact(a) {
   $('#modal-title').textContent = a.path;
   const content = $('#modal-content');
@@ -1272,6 +1300,20 @@ async function init() {
     clearPendingFiles();
     syncSendState();
     sendTurn(text, files);
+  });
+
+  $('#artifact-upload').addEventListener('click', () => $('#artifact-file-input').click());
+  $('#artifact-file-input').addEventListener('change', (e) => {
+    uploadArtifactFiles(e.target.files);
+    e.target.value = '';
+  });
+  const artifactsView = $('#view-artifacts');
+  artifactsView.addEventListener('dragover', (e) => { e.preventDefault(); artifactsView.classList.add('dragging-file'); });
+  artifactsView.addEventListener('dragleave', () => artifactsView.classList.remove('dragging-file'));
+  artifactsView.addEventListener('drop', (e) => {
+    e.preventDefault();
+    artifactsView.classList.remove('dragging-file');
+    if (e.dataTransfer?.files?.length) uploadArtifactFiles(e.dataTransfer.files);
   });
 
   $('#attach').addEventListener('click', () => $('#file-input').click());
