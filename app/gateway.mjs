@@ -442,6 +442,14 @@ class SdkSession {
       else p.resolve(msg.result)
       return
     }
+    if (msg.method === 'subagent.started') {
+      onSubagentStarted(msg.params || {})
+      return
+    }
+    if (msg.method === 'subagent.finished') {
+      onSubagentFinished(msg.params || {})
+      return
+    }
     if (msg.method === 'session.status') {
       const s = msg.params || {}
       if (s.status === 'idle' && this.liveDone) this.settle(150)
@@ -513,6 +521,72 @@ class SdkSession {
 const session = new SdkSession()
 let busy = false
 let busySince = 0
+
+// 后台 subagent 完成 / 外部上下文注入：写入系统消息，并在空闲时自动唤醒主会话。
+const SUBAGENT_EVENTS = join(STATE_DIR, 'subagent-events.jsonl')
+const subagentStarts = new Map()
+const systemNoteQueue = []
+let systemTurnRunning = false
+
+function blocksToText(value) {
+  if (typeof value === 'string') return value
+  if (!Array.isArray(value)) return ''
+  return value.map((b) => (typeof b === 'string' ? b : (b && typeof b.text === 'string' ? b.text : ''))).join('\n').trim()
+}
+
+function appendSubagentEvent(entry) {
+  try { appendFileSync(SUBAGENT_EVENTS, JSON.stringify(entry) + '\n') } catch { /* ignore */ }
+}
+
+function onSubagentStarted(payload) {
+  const agentId = String(payload.childSessionId || payload.agentId || '')
+  subagentStarts.set(agentId, { at: Date.now(), provider: payload.provider || 'spawn' })
+  logLine(`subagent started id=${agentId} provider=${payload.provider || ''}`)
+  appendSubagentEvent({ ts: new Date().toISOString(), event: 'started', ...payload })
+}
+
+const finishedSubagents = new Set()
+function onSubagentFinished(payload) {
+  const agentId = String(payload.agentId || payload.childSessionId || '')
+  if (finishedSubagents.has(agentId)) return
+  finishedSubagents.add(agentId)
+  const reply = blocksToText(payload.lastAssistantMessage).slice(0, 4000)
+  const status = String(payload.status || payload.stopReason || 'done')
+  appendSubagentEvent({ ts: new Date().toISOString(), event: 'finished', ...payload })
+  logLine(`subagent finished id=${agentId} status=${status} textLen=${reply.length} busy=${busy}`)
+  // 前台 subagent 的完成结果已经由当前 turn 的工具结果带回，不重复注入。
+  if (busy) return
+  const short = `后台子任务 ${agentId.slice(0, 8)} 已完成（${status}）`
+  appendTranscript({ ts: new Date().toISOString(), role: 'system', text: reply ? `${short}\n${reply.slice(0, 600)}` : short })
+  enqueueSystemNote(`（系统通知）后台子任务已完成：agentId=${agentId}，状态=${status}。\n最后回复：${reply || '（没有文本回复）'}\n请向用户简要汇报结果；如果任务还没做完，说明下一步。不要重复执行已完成的部分。`)
+}
+
+function enqueueSystemNote(note) {
+  if (!note) return
+  systemNoteQueue.push(note)
+  pumpSystemNotes()
+}
+
+async function pumpSystemNotes() {
+  if (busy || systemTurnRunning || !systemNoteQueue.length) return
+  systemTurnRunning = true
+  busy = true
+  busySince = Date.now()
+  const note = systemNoteQueue.shift()
+  try {
+    const r = await session.prompt(note)
+    if (r.text) appendTranscript({ ts: new Date().toISOString(), role: 'kairos', text: r.text })
+    logLine(`system turn done textLen=${(r.text || '').length} endReason=${r.endReason}`)
+  } catch (err) {
+    logLine(`system turn error: ${err.message.slice(0, 400)}`)
+    appendTranscript({ ts: new Date().toISOString(), role: 'system', text: `自动跟进失败：${err.message.slice(0, 300)}` })
+  } finally {
+    busy = false
+    busySince = 0
+    systemTurnRunning = false
+    if (systemNoteQueue.length) setTimeout(() => pumpSystemNotes(), 300)
+  }
+}
 
 // ---------- 路由 ----------
 function statePayload() {
@@ -611,6 +685,19 @@ async function handle(req, res) {
     res.writeHead(200, { ...baseHeaders, 'Content-Length': total })
     if (req.method === 'HEAD') return res.end()
     return createReadStream(abs).pipe(res)
+  }
+
+  if (path === '/api/inject' && req.method === 'POST') {
+    let payload
+    try { payload = JSON.parse((await readBody(req)).toString('utf8')) } catch { return json(res, 400, { error: 'bad request' }) }
+    const text = String(payload.text || '').trim().slice(0, 4000)
+    if (!text) return json(res, 400, { error: '空内容' })
+    const source = String(payload.source || 'external').slice(0, 40)
+    const shouldTrigger = payload.trigger !== false
+    appendTranscript({ ts: new Date().toISOString(), role: 'system', text })
+    appendSubagentEvent({ ts: new Date().toISOString(), event: 'inject', source, text: text.slice(0, 2000) })
+    if (shouldTrigger) enqueueSystemNote(`（系统注入 · ${source}）${text}\n请把它当作新的上下文；如果用户需要回复，直接给出。`)
+    return json(res, 202, { ok: true, trigger: shouldTrigger })
   }
 
   if (path === '/api/upload' && req.method === 'POST') {
@@ -758,6 +845,7 @@ async function handle(req, res) {
       busy = false
       busySince = 0
       if (!res.destroyed) { try { res.end() } catch { /* ignore */ } }
+      pumpSystemNotes()
     }
     return
   }

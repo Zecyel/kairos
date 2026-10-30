@@ -1264,7 +1264,7 @@ let pollTimer = null;
 function resetPoll() { if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } schedulePoll(); }
 function schedulePoll() {
   if (pollTimer) return;
-  const delay = state.session?.busy ? 3000 : 15000;
+  const delay = state.session?.busy ? 3000 : 5000;
   pollTimer = setTimeout(async () => {
     pollTimer = null;
     if (!sending && !document.hidden) {
