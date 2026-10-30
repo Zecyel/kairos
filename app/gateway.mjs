@@ -200,14 +200,17 @@ function listSkills() {
     .filter(Boolean)
 }
 
-function normalizeImage(buf, mimeType) {
-  if (mimeType === 'image/gif' || mimeType === 'image/svg+xml') return null
+const IMAGE_MAX_SIDE = 8000
+const IMAGE_MAX_PIXELS = 60_000_000
+const IMAGE_TILE_HEIGHT = 7000
+
+function ffmpegImage(buf, mimeType, filter) {
   const outPng = mimeType === 'image/png'
   const args = [
     '-hide_banner', '-loglevel', 'error',
     '-i', 'pipe:0',
     '-map_metadata', '-1',
-    '-vf', "scale='min(4096,iw)':-2",
+    ...(filter ? ['-vf', filter] : []),
     '-frames:v', '1',
     '-f', 'image2pipe', '-vcodec', outPng ? 'png' : 'mjpeg',
     ...(outPng ? [] : ['-q:v', '2']),
@@ -215,7 +218,50 @@ function normalizeImage(buf, mimeType) {
   ]
   const r = spawnSync(process.env.KAIROS_FFMPEG || 'ffmpeg', args, { input: buf, maxBuffer: 80 * 1024 * 1024 })
   if (r.error || r.status !== 0 || !r.stdout || !r.stdout.length) return null
-  return { buf: r.stdout, mimeType: outPng ? 'image/png' : 'image/jpeg' }
+  return r.stdout
+}
+
+function imageDims(buf) {
+  const r = spawnSync(process.env.KAIROS_FFPROBE || 'ffprobe', [
+    '-v', 'error', '-select_streams', 'v:0',
+    '-show_entries', 'stream=width,height', '-of', 'csv=p=0', 'pipe:0',
+  ], { input: buf, maxBuffer: 1024 * 1024 })
+  const m = /(\d+)\s*,\s*(\d+)/.exec(String(r.stdout || ''))
+  return m ? { width: Number(m[1]), height: Number(m[2]) } : null
+}
+
+function normalizeImage(buf, mimeType) {
+  if (mimeType === 'image/gif' || mimeType === 'image/svg+xml') return null
+  const out = ffmpegImage(buf, mimeType, '')
+  if (!out) return null
+  return { buf: out, mimeType: mimeType === 'image/png' ? 'image/png' : 'image/jpeg' }
+}
+
+// 图片超过 dsh 单边 8192 / 像素上限时：先按需要缩小，再对超长图做纵向切片。
+// 返回 parts 是给模型看的图片块；原图仍作为 uploads 附件保存。
+function prepareImageParts(buf, mimeType) {
+  let dims = imageDims(buf)
+  const tooBig = dims && (dims.width > IMAGE_MAX_SIDE || dims.width * dims.height > IMAGE_MAX_PIXELS)
+  if (tooBig) {
+    const scaled = ffmpegImage(buf, mimeType, `scale=w='min(${IMAGE_MAX_SIDE},iw)':h='min(${IMAGE_MAX_SIDE},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`)
+    if (scaled) { buf = scaled; dims = imageDims(buf) || dims }
+  }
+  if (dims && dims.height > IMAGE_MAX_SIDE) {
+    const n = Math.ceil(dims.height / IMAGE_TILE_HEIGHT)
+    const sliceH = Math.ceil(dims.height / n)
+    const overlap = Math.min(80, Math.floor(sliceH * 0.05))
+    const parts = []
+    for (let i = 0; i < n; i += 1) {
+      const y = Math.max(0, i * sliceH - (i > 0 ? overlap : 0))
+      const h = Math.min(sliceH + (i > 0 ? overlap : 0), dims.height - y)
+      if (h <= 0) continue
+      const out = ffmpegImage(buf, mimeType, `crop=${dims.width}:${h}:0:${y}`)
+      if (!out) continue
+      parts.push({ data: out.toString('base64'), mimeType: mimeType === 'image/png' ? 'image/png' : 'image/jpeg' })
+    }
+    if (parts.length) return { buf, parts, split: parts.length }
+  }
+  return { buf, parts: [{ data: buf.toString('base64'), mimeType }], split: 0 }
 }
 
 function artifactKind(name) {
@@ -583,6 +629,7 @@ async function handle(req, res) {
     const attachments = []
     const uploadDir = join(WORKSPACE, 'uploads')
     try { mkdirSync(uploadDir, { recursive: true }) } catch { /* ignore */ }
+    let splitNote = ''
     for (const raw of rawFiles) {
       let mimeType = String(raw?.mimeType || '').toLowerCase().slice(0, 100)
       const data = String(raw?.data || '')
@@ -597,6 +644,13 @@ async function handle(req, res) {
         if (norm) { buf = norm.buf; mimeType = norm.mimeType }
       }
       const isImage = !!imageExt[mimeType]
+      let parts = null
+      if (isImage) {
+        const prepared = prepareImageParts(buf, mimeType)
+        buf = prepared.buf
+        parts = prepared.parts
+        if (prepared.split) splitNote += `\n- 有一张长图已按纵向切成 ${prepared.split} 张，按顺序阅读；相邻切片有少量重叠，交界处的重复内容忽略。`
+      }
       let ext = imageExt[mimeType]
       if (!ext) {
         const nameExt = /(\.[a-zA-Z0-9]{1,8})$/.exec(String(raw?.name || ''))
@@ -607,14 +661,14 @@ async function handle(req, res) {
       try { writeFileSync(join(uploadDir, filename), buf) } catch { continue }
       const name = String(raw?.name || filename).slice(0, 160)
       attachments.push({ path: rel, mimeType: mimeType || 'application/octet-stream', name, size: buf.length, kind: isImage ? 'image' : 'file' })
-      if (isImage) images.push({ data: buf.toString('base64'), mimeType })
+      if (parts) images.push(...parts)
     }
     if (!text && !attachments.length) return json(res, 400, { error: '没有可用的附件' })
 
     let textForModel = text
     if (attachments.length) {
       const lines = attachments.map((a) => `- ${a.kind === 'image' ? '图片' : '文件'}：${a.path}（${a.mimeType}，${a.size} 字节）`)
-      textForModel = `${text ? text + '\n\n' : ''}[用户附件，工作区相对路径]\n${lines.join('\n')}\n（图片已作为图片内容提供；其他文件请按路径用工具读取/处理。）`
+      textForModel = `${text ? text + '\n\n' : ''}[用户附件，工作区相对路径]\n${lines.join('\n')}${splitNote}\n（图片已作为图片内容提供；其他文件请按路径用工具读取/处理。）`
     }
 
     busy = true
@@ -663,6 +717,8 @@ async function handle(req, res) {
       let errMsg = err.message
       if (/Unsupported or malformed image/i.test(errMsg)) {
         errMsg = '图片格式无法识别（可能是截图元数据损坏）。已自动尝试修复，若仍失败请重新截图或换一张图片发送。'
+      } else if (/per-side pixel limit/i.test(errMsg)) {
+        errMsg = '图片太长，超过模型单边像素限制；已尝试自动切片，若仍失败请发原图或分段截图。'
       }
       write({ type: 'error', message: errMsg })
     } finally {

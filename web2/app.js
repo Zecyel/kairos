@@ -401,7 +401,7 @@ async function prepareFile(file) {
   if (isImage && !['image/gif', 'image/svg+xml'].includes(file.type)) {
     try {
       const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-      const maxSide = 4096;
+      const maxSide = 16000;
       const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.round(bitmap.width * scale));
