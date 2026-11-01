@@ -5,7 +5,8 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { readFileSync, existsSync, readdirSync, statSync, appendFileSync, mkdirSync, writeFileSync, createReadStream } from 'node:fs'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { readFileSync, existsSync, readdirSync, statSync, appendFileSync, mkdirSync, writeFileSync, chmodSync, createReadStream } from 'node:fs'
 import { join, resolve, relative, extname, dirname, basename } from 'node:path'
 import { createInterface } from 'node:readline'
 import yaml from 'js-yaml'
@@ -18,11 +19,133 @@ const MAX_TOKENS = Number(process.env.KAIROS_MAX_TOKENS || 64000)
 const STATE_DIR = join(WORKSPACE, 'state')
 const TRANSCRIPT = join(STATE_DIR, 'chat.jsonl')
 const GATEWAY_LOG = join(STATE_DIR, 'gateway.log')
+const EVENTS_FILE = join(STATE_DIR, 'events.jsonl')
+const EVENTS_OFFSET = join(STATE_DIR, 'events.offset')
+const INJECT_TOKEN = join(STATE_DIR, 'inject.token')
+const INJECT_LOG = join(STATE_DIR, 'inject.log')
+const BOOT_FILE = join(STATE_DIR, 'boot.md')
 const VAULT = process.env.KAIROS_VAULT || '/root/.kairos/vault/secrets.env'
 const DSH_BIN = process.env.KAIROS_DSH_BIN || new URL('../node_modules/.bin/dsh', import.meta.url).pathname
 function logLine(message) {
   const line = `[${new Date().toISOString()}] ${message}\n`
   try { mkdirSync(STATE_DIR, { recursive: true }); appendFileSync(GATEWAY_LOG, line) } catch { /* ignore */ }
+}
+
+// ---------- 事件日志（events.jsonl） ----------
+function ensureInjectToken() {
+  mkdirSync(STATE_DIR, { recursive: true })
+  try {
+    const existing = readFileSync(INJECT_TOKEN, 'utf8').trim()
+    if (existing) { try { chmodSync(INJECT_TOKEN, 0o600) } catch { /* ignore */ } return existing }
+  } catch { /* missing */ }
+  const token = randomBytes(32).toString('hex')
+  try {
+    writeFileSync(INJECT_TOKEN, token, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+    return token
+  } catch (err) {
+    if (err.code !== 'EEXIST') throw err
+    const existing = readFileSync(INJECT_TOKEN, 'utf8').trim()
+    if (existing) return existing
+    writeFileSync(INJECT_TOKEN, token, { encoding: 'utf8', mode: 0o600 })
+    try { chmodSync(INJECT_TOKEN, 0o600) } catch { /* ignore */ }
+    return token
+  }
+}
+
+function injectTokenMatches(value) {
+  if (typeof value !== 'string' || !value) return false
+  let expected = ''
+  try { expected = readFileSync(INJECT_TOKEN, 'utf8').trim() } catch { return false }
+  if (!expected || expected.length !== value.length) return false
+  try { return timingSafeEqual(Buffer.from(expected), Buffer.from(value)) } catch { return false }
+}
+
+function readEventOffset() {
+  try {
+    const n = Number(readFileSync(EVENTS_OFFSET, 'utf8').trim())
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0
+  } catch { return 0 }
+}
+
+function writeEventOffset(n) {
+  mkdirSync(STATE_DIR, { recursive: true })
+  writeFileSync(EVENTS_OFFSET, String(n), 'utf8')
+}
+
+function eventFileSize() {
+  try { return statSync(EVENTS_FILE).size } catch { return 0 }
+}
+
+// 读 offset 之后的所有完整行。每个有效事件带上它在文件里的结束字节位置，便于精确推进 offset。
+function unreadEventLines() {
+  let buf
+  try { buf = readFileSync(EVENTS_FILE) } catch { return [] }
+  const offset = Math.min(readEventOffset(), buf.length)
+  const out = []
+  let pos = offset
+  while (pos < buf.length) {
+    const nl = buf.indexOf(10, pos)
+    const end = nl === -1 ? buf.length : nl
+    const lineEnd = nl === -1 ? buf.length : nl + 1
+    const raw = buf.subarray(pos, end).toString('utf8').trim()
+    if (raw) {
+      try { out.push({ event: JSON.parse(raw), end: lineEnd }) } catch { /* 跳过坏行 */ }
+    }
+    pos = lineEnd
+  }
+  return out
+}
+
+function logInject(event, status) {
+  const bytes = Buffer.byteLength(String(event.text || ''), 'utf8')
+  const key = String(event.key || '').replace(/\s+/g, '_')
+  const source = String(event.source || 'external').replace(/\s+/g, '_')
+  try {
+    mkdirSync(STATE_DIR, { recursive: true })
+    appendFileSync(INJECT_LOG, `${event.ts || new Date().toISOString()} ${source} ${key} ${bytes} ${status}\n`, 'utf8')
+  } catch { /* ignore */ }
+}
+
+function drainUnreadEvents(limit = 10) {
+  const lines = unreadEventLines()
+  if (!lines.length) return ''
+  const n = Math.max(1, Math.floor(Number(limit)) || 10)
+  const take = lines.slice(0, n)
+  writeEventOffset(take[take.length - 1].end)
+  for (const { event } of take) logInject(event, 'delivered')
+  const parts = [`（环境事件 · ${take.length} 条）`]
+  take.forEach(({ event }, i) => {
+    const m = /T(\d{2}:\d{2})/.exec(String(event.ts || ''))
+    const time = m ? m[1] : String(event.ts || '').slice(11, 16)
+    parts.push(`[${i + 1}] source=${event.source || 'external'} key=${event.key || ''} time=${time}`)
+    parts.push(String(event.text || ''))
+  })
+  return parts.join('\n')
+}
+
+let startupStateReady = false
+let pendingBootNote = ''
+function initStartupState() {
+  if (startupStateReady) return
+  startupStateReady = true
+  try { ensureInjectToken() } catch (err) { logLine(`inject token error: ${err.message}`) }
+  // 启动时不重放旧事件：offset 直接落到当前 EOF。
+  try { writeEventOffset(eventFileSize()) } catch (err) { logLine(`events offset init error: ${err.message}`) }
+  try {
+    if (existsSync(BOOT_FILE)) {
+      const content = readFileSync(BOOT_FILE, 'utf8').slice(0, 4000)
+      if (content.trim()) pendingBootNote = `（启动状态）\n${content}`
+    }
+  } catch (err) { logLine(`boot.md read error: ${err.message}`) }
+}
+
+// 用户 turn 开始时取走启动状态 + 未读事件；它们只作为系统注记前置，不冒充用户。
+function takePreTurnNotes() {
+  const notes = []
+  if (pendingBootNote) { notes.push(pendingBootNote); pendingBootNote = '' }
+  const events = drainUnreadEvents(10)
+  if (events) notes.push(events)
+  return notes
 }
 
 // ---------- 基础 ----------
@@ -412,6 +535,7 @@ class SdkSession {
       maxTokens: MAX_TOKENS,
     }, 60000)
     this.ready = true
+    initStartupState()
     logLine(`SDK session started id=${this.sessionId} maxTokens=${MAX_TOKENS}`)
   }
 
@@ -554,8 +678,7 @@ function onSubagentFinished(payload) {
   const status = String(payload.status || payload.stopReason || 'done')
   appendSubagentEvent({ ts: new Date().toISOString(), event: 'finished', ...payload })
   logLine(`subagent finished id=${agentId} status=${status} textLen=${reply.length} busy=${busy}`)
-  // 前台 subagent 的完成结果已经由当前 turn 的工具结果带回，不重复注入。
-  if (busy) return
+  // 不因为 busy 丢弃：先入队，当前 turn 结束后由 pumpSystemNotes 发出。
   const short = `后台子任务 ${agentId.slice(0, 8)} 已完成（${status}）`
   appendTranscript({ ts: new Date().toISOString(), role: 'system', text: reply ? `${short}\n${reply.slice(0, 600)}` : short })
   enqueueSystemNote(`（系统通知）后台子任务已完成：agentId=${agentId}，状态=${status}。\n最后回复：${reply || '（没有文本回复）'}\n请向用户简要汇报结果；如果任务还没做完，说明下一步。不要重复执行已完成的部分。`)
@@ -580,6 +703,29 @@ async function pumpSystemNotes() {
   } catch (err) {
     logLine(`system turn error: ${err.message.slice(0, 400)}`)
     appendTranscript({ ts: new Date().toISOString(), role: 'system', text: `自动跟进失败：${err.message.slice(0, 300)}` })
+  } finally {
+    busy = false
+    busySince = 0
+    systemTurnRunning = false
+    if (systemNoteQueue.length) setTimeout(() => pumpSystemNotes(), 300)
+  }
+}
+
+// wake=true 且网关空闲时，为未读事件起一轮；事件只在 turn 边界注入，不打断当前 turn。
+async function pumpEvents() {
+  if (busy || systemTurnRunning) return
+  const note = drainUnreadEvents(10)
+  if (!note) return
+  systemTurnRunning = true
+  busy = true
+  busySince = Date.now()
+  try {
+    const r = await session.prompt(note)
+    if (r.text) appendTranscript({ ts: new Date().toISOString(), role: 'kairos', text: r.text })
+    logLine(`event turn done textLen=${(r.text || '').length} endReason=${r.endReason}`)
+  } catch (err) {
+    logLine(`event turn error: ${err.message.slice(0, 400)}`)
+    appendTranscript({ ts: new Date().toISOString(), role: 'system', text: `事件注入失败：${err.message.slice(0, 300)}` })
   } finally {
     busy = false
     busySince = 0
@@ -688,16 +834,31 @@ async function handle(req, res) {
   }
 
   if (path === '/api/inject' && req.method === 'POST') {
+    if (!injectTokenMatches(req.headers['x-kairos-token'])) return json(res, 401, { error: 'unauthorized' })
     let payload
     try { payload = JSON.parse((await readBody(req)).toString('utf8')) } catch { return json(res, 400, { error: 'bad request' }) }
-    const text = String(payload.text || '').trim().slice(0, 4000)
-    if (!text) return json(res, 400, { error: '空内容' })
-    const source = String(payload.source || 'external').slice(0, 40)
-    const shouldTrigger = payload.trigger !== false
-    appendTranscript({ ts: new Date().toISOString(), role: 'system', text })
-    appendSubagentEvent({ ts: new Date().toISOString(), event: 'inject', source, text: text.slice(0, 2000) })
-    if (shouldTrigger) enqueueSystemNote(`（系统注入 · ${source}）${text}\n请把它当作新的上下文；如果用户需要回复，直接给出。`)
-    return json(res, 202, { ok: true, trigger: shouldTrigger })
+    const text = String(payload.text ?? '').slice(0, 4000)
+    if (!text.trim()) return json(res, 400, { error: '空内容' })
+    const source = String(payload.source ? payload.source : 'external').slice(0, 40)
+    const key = String(payload.key ?? '').slice(0, 64)
+    const wake = payload.wake === true
+    if (key) {
+      const duplicate = unreadEventLines().some(({ event }) => String(event.key || '') === key)
+      if (duplicate) return json(res, 200, { ok: true, duplicate: true })
+    }
+    const event = { ts: new Date().toISOString(), source, key, text, wake }
+    try {
+      mkdirSync(STATE_DIR, { recursive: true })
+      appendFileSync(EVENTS_FILE, JSON.stringify(event) + '\n', 'utf8')
+    } catch (err) {
+      logLine(`inject append error: ${err.message}`)
+      return json(res, 500, { error: 'write failed' })
+    }
+    logInject(event, 'queued')
+    if (wake && !busy && !systemTurnRunning) {
+      pumpEvents().catch((err) => logLine(`pumpEvents error: ${err.message.slice(0, 400)}`))
+    }
+    return json(res, 202, { ok: true, queued: true })
   }
 
   if (path === '/api/upload' && req.method === 'POST') {
@@ -789,6 +950,11 @@ async function handle(req, res) {
       const lines = attachments.map((a) => `- ${a.kind === 'image' ? '图片' : '文件'}：${a.path}（${a.mimeType}，${a.size} 字节）`)
       textForModel = `${text ? text + '\n\n' : ''}[用户附件，工作区相对路径]\n${lines.join('\n')}${splitNote}\n（图片已作为图片内容提供；其他文件请按路径用工具读取/处理。）`
     }
+    const preTurnNotes = takePreTurnNotes()
+    if (preTurnNotes.length) {
+      const context = preTurnNotes.join('\n\n')
+      textForModel = textForModel ? `${context}\n\n${textForModel}` : context
+    }
 
     busy = true
     busySince = Date.now()
@@ -860,6 +1026,8 @@ const server = createServer((req, res) => {
     else { try { res.end() } catch { /* ignore */ } }
   })
 })
+
+initStartupState()
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`Kairos gateway ← http://127.0.0.1:${PORT}`)
