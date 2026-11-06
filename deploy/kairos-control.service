@@ -1,0 +1,21 @@
+[Unit]
+Description=Kairos control service (backend search, model settings, manual reconnect)
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/revolutional-deepseek
+Environment=HOME=/root
+Environment=KAIROS_HOME=/root
+Environment=KAIROS_WORKSPACE=/root/.kairos/workspace
+Environment=KAIROS_VAULT=/root/.kairos/vault/secrets.env
+Environment=KAIROS_CONTROL_PORT=4183
+Environment=PATH=/root/.nvm/versions/node/v24.22.0/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/root/.nvm/versions/node/v24.22.0/bin/node /root/revolutional-deepseek/app/control.mjs
+Restart=always
+RestartSec=3
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
