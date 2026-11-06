@@ -281,8 +281,13 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/channels/activate') {
       if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
+      if (await gatewayBusy()) return json(res, 409, { error: '会话正在回复中，稍后再切换' })
       const body = await readBody(req)
-      return json(res, 200, applyChannel(safeChannelId(body.id)))
+      const next = applyChannel(safeChannelId(body.id))
+      const active = next.channels.find((c) => c.id === next.activeId)
+      log(`channel activated id=${next.activeId} model=${active?.model || ''}`)
+      restartGateway()
+      return json(res, 200, { ...next, restarting: true })
     }
     if (path === '/api/model-config') {
       if (req.method === 'GET') return json(res, 200, publicConfig())

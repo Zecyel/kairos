@@ -1553,7 +1553,20 @@ async function activateChannel(id) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '切换失败');
     await loadChannels();
-    setSettingsStatus('已切换渠道。点“重连模型”后生效。', 'ok');
+    if (data.restarting) {
+      setSettingsStatus('已切换，正在重连模型…');
+      let ok = false;
+      for (let i = 0; i < 30; i++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        try {
+          const health = await api('api/health');
+          if (health.ok) { ok = true; break; }
+        } catch { /* 重启中 */ }
+      }
+      setSettingsStatus(ok ? '已切换并重连，新渠道生效（上下文已重置）。' : '已切换，但重连确认超时；请点“重连模型”。', ok ? 'ok' : 'error');
+    } else {
+      setSettingsStatus('已切换渠道。点“重连模型”后生效。', 'ok');
+    }
   } catch (err) {
     setSettingsStatus(`切换失败：${err.message}`, 'error');
   }

@@ -551,7 +551,7 @@ class SdkSession {
     }, 60000)
     this.ready = true
     initStartupState()
-    logLine(`SDK session started id=${this.sessionId} maxTokens=${MAX_TOKENS}`)
+    logLine(`SDK session started id=${this.sessionId} model=${modelConfig.model} baseURL=${modelConfig.baseURL} maxTokens=${MAX_TOKENS}`)
   }
 
   request(method, params, timeoutMs = 300000) {
