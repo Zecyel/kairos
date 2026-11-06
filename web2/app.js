@@ -10,6 +10,7 @@ let sending = false;
 let lastKey = '';
 let olderLoaded = false;
 let hasOlderHistory = false;
+let hasNewerHistory = false;
 let historyLoading = false;
 let transcriptDetached = false;
 let pendingFiles = [];
@@ -476,6 +477,7 @@ async function openSearchResult(entry) {
     transcriptDetached = true;
     olderLoaded = true;
     hasOlderHistory = !!page.hasOlder;
+    hasNewerHistory = !!page.hasNewer;
     lastKey = '';
     switchView('chat');
     renderMessages(true);
@@ -487,6 +489,7 @@ async function openSearchResult(entry) {
 
 async function exitDetachedToLatest() {
   transcriptDetached = false;
+  hasNewerHistory = false;
   olderLoaded = false;
   lastKey = '';
   try {
@@ -605,6 +608,13 @@ function renderMessages(force = false) {
     wrap.appendChild(body);
     box.appendChild(wrap);
   }
+  if (hasNewerHistory) {
+    const more = document.createElement('div');
+    more.className = 'load-newer';
+    more.textContent = historyLoading ? '加载中…' : '加载更新消息';
+    more.addEventListener('click', () => loadNewerHistory());
+    box.appendChild(more);
+  }
   if (stick) scrollToBottom();
   updateScrollButton();
 }
@@ -629,6 +639,32 @@ async function loadOlderHistory() {
     view.scrollTop = view.scrollHeight - oldHeight + oldTop;
   } catch (err) {
     toast(err.message);
+  } finally {
+    historyLoading = false;
+    renderMessages(true);
+  }
+}
+
+async function loadNewerHistory() {
+  if (!hasNewerHistory || historyLoading) return;
+  const last = [...(state.transcript || [])].reverse().find((e) => e.seq !== undefined);
+  if (!last) return;
+  historyLoading = true;
+  renderMessages(true);
+  try {
+    const res = await api(`api/history?after=${last.seq}&limit=30`);
+    const page = await res.json();
+    const existing = new Set((state.transcript || []).filter((e) => e.seq !== undefined).map((e) => e.seq));
+    const add = (page.entries || []).filter((e) => e.seq === undefined || !existing.has(e.seq));
+    state.transcript = [...(state.transcript || []), ...add];
+    hasNewerHistory = !!page.hasNewer;
+    if (!hasNewerHistory) transcriptDetached = false;
+    olderLoaded = true;
+    lastKey = '';
+    renderMessages(true);
+    scrollToBottom();
+  } catch (err) {
+    toast(`加载更新消息失败：${err.message}`);
   } finally {
     historyLoading = false;
     renderMessages(true);
@@ -864,18 +900,22 @@ async function loadState() {
   const res = await api('api/state');
   const data = await res.json();
   const prev = state.transcript || [];
+  const prevHasNewer = hasNewerHistory;
   noteSearchCache(data.transcript || []);
   if (transcriptDetached) {
     // 搜索跳转后只展示目标消息附近的窗口；轮询不能把最新 40 条直接拼到旧窗口后面。
     data.transcript = prev;
     data.transcriptHasOlder = hasOlderHistory;
+    hasNewerHistory = prevHasNewer;
   } else if (olderLoaded) {
     const maxSeq = prev.reduce((m, e) => (e.seq !== undefined ? Math.max(m, e.seq) : m), -1);
     const added = (data.transcript || []).filter((e) => e.seq !== undefined && e.seq > maxSeq);
     data.transcript = [...prev.filter((e) => e.seq !== undefined), ...added];
     data.transcriptHasOlder = hasOlderHistory;
+    hasNewerHistory = false;
   } else {
     hasOlderHistory = !!data.transcriptHasOlder;
+    hasNewerHistory = false;
   }
   state = data;
   renderCounts();
@@ -1683,6 +1723,11 @@ async function init() {
   });
 
   $('#scroll-down').addEventListener('click', () => {
+    if (transcriptDetached || hasNewerHistory) {
+      // 搜索结果附近窗口没有最新消息；直接加载最新一页并回到底部
+      exitDetachedToLatest();
+      return;
+    }
     const view = $('#view-chat');
     view.scrollTo({ top: view.scrollHeight, behavior: 'smooth' });
     // 平滑滚动在长列表里可能被后续渲染打断，700ms 后兜底到真正的底部

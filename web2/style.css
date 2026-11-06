@@ -619,6 +619,11 @@ body.col-resizing * { cursor: col-resize !important; }
   color: var(--faint); padding: 2px 10px 10px; cursor: pointer;
 }
 .load-older:hover { color: var(--dim); }
+.load-newer {
+  align-self: center; font-family: var(--mono); font-size: 10.5px;
+  color: var(--faint); padding: 10px 10px 2px; cursor: pointer;
+}
+.load-newer:hover { color: var(--dim); }
 .tree-loading, .tree-more {
   height: 26px; display: flex; align-items: center;
   padding-left: calc(6px + var(--depth, 0) * 14px);
