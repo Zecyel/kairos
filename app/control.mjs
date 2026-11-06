@@ -3,7 +3,8 @@
 import { createServer } from 'node:http'
 import { readFileSync, writeFileSync, existsSync, chmodSync, appendFileSync, mkdirSync } from 'node:fs'
 import { spawn } from 'node:child_process'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
+import { randomBytes } from 'node:crypto'
 
 const HOME = process.env.KAIROS_HOME || '/root'
 const WORKSPACE = process.env.KAIROS_WORKSPACE || '/root/.kairos/workspace'
@@ -11,6 +12,8 @@ const STATE_DIR = join(WORKSPACE, 'state')
 const TRANSCRIPT = join(STATE_DIR, 'chat.jsonl')
 const VAULT = process.env.KAIROS_VAULT || '/root/.kairos/vault/secrets.env'
 const CONFIG = join(STATE_DIR, 'model-config.json')
+const CHANNELS = join(STATE_DIR, 'model-channels.json')
+const CHANNEL_KEYS = join(dirname(VAULT), 'model-channels')
 const PORT = Number(process.env.KAIROS_CONTROL_PORT || 4183)
 const DEFAULT_MODEL = { baseURL: 'https://api.deepseek.com/anthropic', model: 'deepseek-flash' }
 
@@ -119,6 +122,111 @@ function writeKey(key) {
   try { chmodSync(VAULT, 0o600) } catch {}
 }
 
+function safeChannelId(id) {
+  const s = String(id || '')
+  if (!/^ch_[a-zA-Z0-9]{6,32}$/.test(s)) throw new Error('渠道 ID 不合法')
+  return s
+}
+
+function channelKeyPath(id) {
+  return join(CHANNEL_KEYS, `${safeChannelId(id)}.key`)
+}
+
+function readChannelKey(id) {
+  try { return readFileSync(channelKeyPath(id), 'utf8').trim() } catch { return '' }
+}
+
+function writeChannelKey(id, key) {
+  mkdirSync(CHANNEL_KEYS, { recursive: true, mode: 0o700 })
+  try { chmodSync(CHANNEL_KEYS, 0o700) } catch {}
+  writeFileSync(channelKeyPath(id), `${key}\n`, { encoding: 'utf8', mode: 0o600 })
+  try { chmodSync(channelKeyPath(id), 0o600) } catch {}
+}
+
+function readChannels() {
+  try {
+    const raw = JSON.parse(readFileSync(CHANNELS, 'utf8'))
+    if (!raw || !Array.isArray(raw.channels) || !raw.channels.length) return null
+    const channels = raw.channels.map((c) => ({
+      id: safeChannelId(c.id),
+      name: String(c.name || '未命名渠道').slice(0, 80),
+      baseURL: validateBaseURL(c.baseURL),
+      model: validateModel(c.model),
+      createdAt: String(c.createdAt || ''),
+    }))
+    const activeId = channels.some((c) => c.id === raw.activeId) ? raw.activeId : channels[0].id
+    return { activeId, channels }
+  } catch { return null }
+}
+
+function writeChannels(data) {
+  mkdirSync(STATE_DIR, { recursive: true })
+  writeFileSync(CHANNELS, JSON.stringify(data, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 })
+  try { chmodSync(CHANNELS, 0o600) } catch {}
+}
+
+function ensureChannels() {
+  const existing = readChannels()
+  if (existing) return existing
+  const config = readConfig()
+  const id = 'ch_default'
+  const channel = { id, name: '默认渠道', baseURL: config.baseURL, model: config.model, createdAt: new Date().toISOString() }
+  const key = readKey()
+  if (key) writeChannelKey(id, key)
+  const data = { activeId: id, channels: [channel] }
+  writeChannels(data)
+  return data
+}
+
+function channelPublic(channel, activeId) {
+  return { id: channel.id, name: channel.name, baseURL: channel.baseURL, model: channel.model, hasKey: !!readChannelKey(channel.id), active: channel.id === activeId }
+}
+
+function publicChannels() {
+  const data = ensureChannels()
+  return { activeId: data.activeId, channels: data.channels.map((c) => channelPublic(c, data.activeId)) }
+}
+
+function applyChannel(id) {
+  const data = ensureChannels()
+  const channel = data.channels.find((c) => c.id === id)
+  if (!channel) throw new Error('渠道不存在')
+  const key = readChannelKey(channel.id)
+  if (!key) throw new Error('该渠道还没有配置 API Key')
+  writeConfig({ baseURL: channel.baseURL, model: channel.model })
+  writeKey(key)
+  data.activeId = channel.id
+  writeChannels(data)
+  return publicChannels()
+}
+
+async function createOrUpdateChannel(body) {
+  const data = ensureChannels()
+  const id = body.id ? safeChannelId(body.id) : `ch_${randomBytes(8).toString('hex')}`
+  const name = String(body.name || '').trim()
+  if (!name || name.length > 80) throw new Error('渠道名称不能为空，且不超过 80 字')
+  const baseURL = validateBaseURL(body.baseURL)
+  const model = validateModel(body.model)
+  const key = typeof body.apiKey === 'string' ? body.apiKey.trim() : ''
+  if (key && !/^[\x21-\x7e]{8,512}$/.test(key)) throw new Error('API Key 格式不合法')
+  let channel = data.channels.find((c) => c.id === id)
+  if (channel) {
+    channel.name = name
+    channel.baseURL = baseURL
+    channel.model = model
+  } else {
+    channel = { id, name, baseURL, model, createdAt: new Date().toISOString() }
+    data.channels.push(channel)
+  }
+  if (key) writeChannelKey(id, key)
+  if (data.activeId === id) {
+    writeConfig({ baseURL, model })
+    if (key) writeKey(key)
+  }
+  writeChannels(data)
+  return publicChannels()
+}
+
 function publicConfig() {
   const c = readConfig()
   return { baseURL: c.baseURL, model: c.model, hasKey: !!readKey() }
@@ -147,6 +255,17 @@ const server = createServer(async (req, res) => {
     if (path === '/api/search') {
       if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' })
       return json(res, 200, search(url.searchParams.get('q'), url.searchParams.get('limit')))
+    }
+    if (path === '/api/channels') {
+      if (req.method === 'GET') return json(res, 200, publicChannels())
+      if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
+      const body = await readBody(req)
+      return json(res, 200, await createOrUpdateChannel(body))
+    }
+    if (path === '/api/channels/activate') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
+      const body = await readBody(req)
+      return json(res, 200, applyChannel(safeChannelId(body.id)))
     }
     if (path === '/api/model-config') {
       if (req.method === 'GET') return json(res, 200, publicConfig())

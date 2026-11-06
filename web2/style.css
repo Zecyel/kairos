@@ -347,7 +347,8 @@ button:disabled { cursor: default; }
   border: 1px solid var(--line); background: var(--surface);
   border-radius: var(--r-md); padding: 18px; margin: 0 0 14px;
 }
-.settings-card-head { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.settings-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+.settings-card-head .settings-btn { flex: none; white-space: nowrap; }
 .settings-title { font-size: 13px; color: var(--text); }
 .settings-desc { font-size: 11px; color: var(--faint); margin-top: 2px; line-height: 1.5; }
 .settings-themes { margin: 0; max-width: 420px; }
@@ -372,6 +373,32 @@ button:disabled { cursor: default; }
 .settings-btn.primary { background: var(--accent); border-color: var(--accent); color: #141210; }
 .settings-btn.primary:hover:not(:disabled) { color: #141210; filter: brightness(1.06); }
 .settings-btn:disabled { opacity: .45; }
+.channel-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.channel-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  border: 1px solid var(--line); border-radius: var(--r-sm); padding: 10px 12px;
+  background: var(--bg);
+}
+.channel-row.active { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.channel-main { min-width: 0; }
+.channel-name { display: flex; align-items: center; gap: 7px; color: var(--text); font-size: 12.5px; }
+.channel-badge {
+  font-family: var(--mono); font-size: 9px; color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-radius: 999px; padding: 1px 6px;
+}
+.channel-meta { color: var(--faint); font-family: var(--mono); font-size: 10px; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.channel-key { color: var(--dim); font-family: var(--mono); font-size: 9.5px; margin-top: 3px; }
+.channel-actions { display: flex; gap: 6px; flex: none; }
+.channel-actions .settings-btn { height: 28px; padding: 0 9px; font-size: 11px; }
+.channel-editor { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
+.channel-editor.hidden { display: none; }
+.channel-empty { color: var(--faint); font-family: var(--mono); font-size: 10.5px; padding: 8px 0; }
+@media (max-width: 560px) {
+  .channel-row { align-items: flex-start; flex-direction: column; }
+  .channel-actions { width: 100%; }
+  .channel-actions .settings-btn { flex: 1; }
+}
 .settings-status { min-height: 18px; margin-top: 12px; color: var(--faint); font-family: var(--mono); font-size: 10.5px; line-height: 1.5; }
 .settings-status.error { color: #d88474; }
 .settings-status.ok { color: var(--ok); }

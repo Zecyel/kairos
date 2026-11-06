@@ -117,18 +117,30 @@
 
           <div class="settings-card">
             <div class="settings-card-head">
-              <div><div class="settings-title">模型接口</div><div class="settings-desc">DSH 调用的模型接口，不是本站地址。支持 DeepSeek Messages 兼容端点。</div></div>
+              <div><div class="settings-title">API 渠道</div><div class="settings-desc">配置多个模型接口，选中一个后点“重连模型”生效。DSH 调用的是这里的模型接口，不是本站地址。</div></div>
+              <button type="button" class="settings-btn" id="channel-add">添加渠道</button>
             </div>
-            <label class="settings-field">Base URL<input id="model-base" type="url" spellcheck="false" placeholder="https://api.deepseek.com/anthropic"></label>
-            <label class="settings-field">Model ID<input id="model-id" type="text" spellcheck="false" placeholder="deepseek-flash"></label>
-            <label class="settings-field">API Key<input id="model-key" type="password" autocomplete="new-password" placeholder="未配置"><span class="settings-note" id="model-key-state">未配置</span></label>
+            <div id="channel-list" class="channel-list"></div>
+
+            <div id="channel-editor" class="channel-editor hidden">
+              <div class="settings-title" id="channel-editor-title">添加渠道</div>
+              <label class="settings-field">渠道名称<input id="channel-name" type="text" maxlength="80" placeholder="例如 DeepSeek 官方"></label>
+              <label class="settings-field">Base URL<input id="channel-base" type="url" spellcheck="false" placeholder="https://api.deepseek.com/anthropic"></label>
+              <label class="settings-field">Model ID<input id="channel-model" type="text" spellcheck="false" placeholder="deepseek-flash"></label>
+              <label class="settings-field">API Key<input id="channel-key" type="password" autocomplete="new-password" placeholder="未配置"></label>
+              <div class="settings-note" id="channel-key-state">Key 只写不读；编辑时留空表示不修改。</div>
+              <div class="settings-actions">
+                <button type="button" class="settings-btn primary" id="channel-save">保存渠道</button>
+                <button type="button" class="settings-btn" id="channel-cancel">取消</button>
+              </div>
+              <div class="settings-status" id="channel-status" role="status"></div>
+            </div>
+
             <div class="settings-actions">
-              <button type="button" class="settings-btn primary" id="model-save">保存配置</button>
-              <button type="button" class="settings-btn" id="model-clear-key">清除 Key</button>
               <button type="button" class="settings-btn" id="model-reconnect">重连模型</button>
             </div>
             <div class="settings-status" id="settings-status" role="status"></div>
-            <div class="settings-note">Key 只写不读：保存后只显示“已配置”，页面永远不会回显。重连会重置模型上下文，页面和聊天记录保留。</div>
+            <div class="settings-note">Key 只写不读：页面只显示“已配置”，永远不会回显。切换渠道后点“重连模型”生效；重连会重置模型上下文，页面和聊天记录保留。</div>
           </div>
         </div>
       </section>
