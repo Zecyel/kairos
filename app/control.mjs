@@ -1,7 +1,7 @@
 // Kairos control service: backend transcript search, model connection settings, manual reconnect.
 // Binds to localhost only; nginx exposes the three routes behind the same basic auth.
 import { createServer } from 'node:http'
-import { readFileSync, writeFileSync, existsSync, chmodSync, appendFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, chmodSync, appendFileSync, mkdirSync, unlinkSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { randomBytes } from 'node:crypto'
@@ -227,6 +227,19 @@ async function createOrUpdateChannel(body) {
   return publicChannels()
 }
 
+function deleteChannel(id) {
+  const data = ensureChannels()
+  if (data.activeId === id) throw new Error('使用中的渠道不能删除，请先切换到其他渠道')
+  if (data.channels.length <= 1) throw new Error('至少要保留一个渠道')
+  const index = data.channels.findIndex((c) => c.id === id)
+  if (index < 0) throw new Error('渠道不存在')
+  data.channels.splice(index, 1)
+  writeChannels(data)
+  try { unlinkSync(channelKeyPath(id)) } catch { /* key may not exist */ }
+  log(`channel deleted id=${id}`)
+  return publicChannels()
+}
+
 function publicConfig() {
   const c = readConfig()
   return { baseURL: c.baseURL, model: c.model, hasKey: !!readKey() }
@@ -258,6 +271,10 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/channels') {
       if (req.method === 'GET') return json(res, 200, publicChannels())
+      if (req.method === 'DELETE') {
+        const body = await readBody(req)
+        return json(res, 200, deleteChannel(safeChannelId(body.id)))
+      }
       if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
       const body = await readBody(req)
       return json(res, 200, await createOrUpdateChannel(body))
