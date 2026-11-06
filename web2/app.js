@@ -1444,10 +1444,35 @@ function renderChannels(data) {
     edit.className = 'settings-btn';
     edit.textContent = '编辑';
     edit.addEventListener('click', () => openChannelEditor(channel));
-    actions.append(use, edit);
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'settings-btn danger';
+    del.textContent = '删除';
+    del.disabled = channel.active;
+    del.title = channel.active ? '使用中的渠道不能删除，请先切换' : '删除该渠道及其 Key';
+    del.addEventListener('click', () => deleteChannel(channel));
+    actions.append(use, edit, del);
 
     row.append(main, actions);
     list.appendChild(row);
+  }
+}
+
+async function deleteChannel(channel) {
+  if (!confirm(`删除渠道“${channel.name}”？该渠道保存的 API Key 也会删除。`)) return;
+  setSettingsStatus('正在删除渠道…');
+  try {
+    const res = await api('api/channels', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: channel.id }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '删除失败');
+    await loadChannels();
+    setSettingsStatus('渠道已删除。', 'ok');
+  } catch (err) {
+    setSettingsStatus(`删除失败：${err.message}`, 'error');
   }
 }
 
