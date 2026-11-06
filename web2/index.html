@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/kairos-icon-192.png">
   <link rel="apple-touch-icon" sizes="256x256" href="assets/icons/kairos-icon-256.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
   <div class="app">
@@ -28,7 +28,6 @@
         <button class="nav-item active" data-view="chat"><span>对话</span></button>
         <button class="nav-item" data-view="memory"><span>记忆</span></button>
         <button class="nav-item" data-view="artifacts"><span>产物</span></button>
-        <button class="nav-item" data-view="tasks"><span>任务</span></button>
       </nav>
 
       <div class="rail-block">
@@ -53,9 +52,16 @@
     <main class="main">
       <header class="topbar">
         <div class="topbar-inner">
-          <div>
+          <div class="topbar-left">
             <div class="thread-title">主线对话</div>
             <div class="thread-meta">持续会话 · 未压缩</div>
+          </div>
+          <div class="search-wrap" id="search-wrap">
+            <div class="search-box">
+              <svg class="search-icon" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 10.5 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+              <input type="search" id="search-input" class="search-input" placeholder="搜索历史对话…" autocomplete="off" spellcheck="false" role="combobox" aria-label="搜索历史对话" aria-controls="search-results" aria-expanded="false" aria-autocomplete="list">
+            </div>
+            <div class="search-results hidden" id="search-results" role="listbox" aria-label="历史对话搜索结果"></div>
           </div>
           <div class="topbar-right">
             <span class="dot" id="state-dot"></span><span class="topbar-state" id="session-state">连接中</span>
@@ -88,16 +94,6 @@
         </div>
       </section>
 
-      <section class="view hidden" id="view-tasks">
-        <div class="content">
-          <div class="section-head">
-            <div class="label">定时任务</div>
-            <div class="hint">任务以消息形式进入这条会话</div>
-          </div>
-          <div class="rows" id="task-rows"></div>
-        </div>
-      </section>
-
       <form class="composer" id="composer">
         <div class="composer-resize" id="composer-resize" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="拖动调整输入框高度，双击恢复自动" title="拖动调整高度 · 双击恢复自动"><span></span></div>
         <div class="attachments hidden" id="attachments"></div>
@@ -125,10 +121,6 @@
           <div class="label">产物</div>
           <div class="rows" id="panel-artifacts"></div>
         </div>
-        <div class="panel-block">
-          <div class="label">任务</div>
-          <div class="rows" id="panel-tasks"></div>
-        </div>
         <div class="panel-note" id="panel-note">Kairos · 独立前端</div>
       </div>
     </aside>
@@ -138,7 +130,6 @@
     <button class="active" data-view="chat">对话</button>
     <button data-view="memory">记忆</button>
     <button data-view="artifacts">产物</button>
-    <button data-view="tasks">任务</button>
   </nav>
 
   <div class="modal hidden" id="modal">
@@ -150,6 +141,6 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app.js?v=35"></script>
+  <script src="app.js?v=36"></script>
 </body>
 </html>
