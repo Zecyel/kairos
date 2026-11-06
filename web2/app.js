@@ -830,6 +830,7 @@ function stopReplyTicker() {
 }
 
 function applyBusyState() {
+  syncSendState();
   if (state.session?.busy) {
     startReplyTicker();
     ensurePendingBubble();
@@ -839,6 +840,7 @@ function applyBusyState() {
   stopReplyTicker();
   setSession(true);
   pendingBubble()?.remove();
+  syncSendState();
   const history = state.transcript || [];
   if (!transcriptDetached && history.length && history[history.length - 1].role === 'user' && !$('#messages .no-reply')) {
     const holder = document.createElement('div');
@@ -885,12 +887,54 @@ async function loadState() {
 
 /* ---------------- 发送 ---------------- */
 
+let interrupting = false;
+
+async function interruptCurrent() {
+  if (interrupting) return;
+  interrupting = true;
+  const btn = $('#interrupt');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('api/interrupt', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '打断失败');
+    if (data.idle) { toast('当前没有在回复'); return; }
+    toast('已发送打断');
+    // 如果是系统/后台 turn（没有本地 sendTurn 流），自己等 busy 结束再刷新。
+    if (!sending) {
+      for (let i = 0; i < 40; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        try {
+          const r2 = await api('api/state');
+          const d = await r2.json();
+          if (!d.session?.busy) { state = d; renderMessages(); renderCounts(); applyBusyState(); break; }
+        } catch { /* ignore */ }
+      }
+      await loadState();
+    }
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    interrupting = false;
+    syncSendState();
+  }
+}
+
 function syncSendState() {
   const input = $('#input');
   const btn = $('#send');
-  if (btn) btn.disabled = sending || (!input.value.trim() && !pendingFiles.length);
+  const stop = $('#interrupt');
+  const busyNow = !!sending || !!state.session?.busy;
+  if (btn) {
+    btn.classList.toggle('hidden', busyNow);
+    btn.disabled = busyNow || (!input.value.trim() && !pendingFiles.length);
+  }
+  if (stop) {
+    stop.classList.toggle('hidden', !busyNow);
+    stop.disabled = interrupting;
+  }
   const attach = $('#attach');
-  if (attach) attach.disabled = sending;
+  if (attach) attach.disabled = busyNow;
 }
 
 async function sendTurn(text, files = []) {
@@ -944,6 +988,9 @@ async function sendTurn(text, files = []) {
           streamed += ev.delta;
           if (body) body.innerHTML = markdown(streamed);
           if (nearBottom()) scrollToBottom();
+        } else if (ev.type === 'interrupted') {
+          if (body) body.innerHTML = '<span class="hint">已打断</span>';
+          toast('已打断');
         } else if (ev.type === 'error') {
           if (body) body.innerHTML = `<span class="error">${esc(ev.message)}</span>`;
           toast(ev.message);
@@ -952,9 +999,17 @@ async function sendTurn(text, files = []) {
     }
     if (streamed) state.transcript.push({ ts: new Date().toISOString(), role: 'kairos', text: streamed });
   } catch (err) {
-    const body = pendingBubble()?.querySelector('.body');
-    if (body) body.innerHTML = `<span class="error">${esc(err.message)}</span>`;
-    toast(err.message);
+    const busyError = /上一条还在处理|409/.test(err.message);
+    if (busyError) {
+      toast('Kairos 还在处理，输入已恢复');
+    } else {
+      const body = pendingBubble()?.querySelector('.body');
+      if (body) body.innerHTML = `<span class="error">${esc(err.message)}</span>`;
+      toast(err.message);
+    }
+    // 任何失败都尽量把草稿和附件还给用户，不吞输入。
+    const draftInput = $('#input');
+    if (draftInput && !draftInput.value.trim()) draftInput.value = text;
     if (files.length) { pendingFiles = [...files]; renderPendingFiles(); }
   } finally {
     sending = false;
@@ -1845,7 +1900,11 @@ async function init() {
     e.preventDefault();
     const input = $('#input');
     const text = input.value.trim();
-    if (sending || (!text && !pendingFiles.length)) return;
+    if (sending || state.session?.busy) {
+      if (state.session?.busy && !sending) toast('Kairos 正在处理上一条，输入已保留；可以点 ■ 打断');
+      return;
+    }
+    if (!text && !pendingFiles.length) return;
     const files = pendingFiles.slice();
     input.value = '';
     input.style.height = 'auto';
@@ -1853,6 +1912,8 @@ async function init() {
     syncSendState();
     sendTurn(text, files);
   });
+
+  $('#interrupt').addEventListener('click', interruptCurrent);
 
   $('#artifact-upload').addEventListener('click', () => $('#artifact-file-input').click());
   $('#artifact-file-input').addEventListener('change', (e) => {

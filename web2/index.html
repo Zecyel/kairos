@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/kairos-icon-192.png">
   <link rel="apple-touch-icon" sizes="256x256" href="assets/icons/kairos-icon-256.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=12">
+  <link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
   <div class="app">
@@ -151,9 +151,12 @@
         <div class="composer-inner">
           <button type="button" class="icon-btn attach" id="attach" aria-label="添加图片或文件" title="添加图片或文件">+</button>
           <textarea id="input" rows="1" placeholder="和 Kairos 说话…" enterkeyhint="send"></textarea>
-          <button type="submit" class="send" id="send" aria-label="发送" disabled>
-            <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h9M8 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </button>
+          <div class="send-wrap">
+            <button type="submit" class="send" id="send" aria-label="发送" disabled>
+              <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h9M8 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="send interrupt hidden" id="interrupt" aria-label="打断当前回复" title="打断当前回复（会重置模型上下文）" disabled>■</button>
+          </div>
         </div>
         <input type="file" id="file-input" multiple hidden>
       </form>
@@ -193,6 +196,6 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app.js?v=38"></script>
+  <script src="app.js?v=39"></script>
 </body>
 </html>

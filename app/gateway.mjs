@@ -554,6 +554,19 @@ class SdkSession {
     logLine(`SDK session started id=${this.sessionId} model=${modelConfig.model} baseURL=${modelConfig.baseURL} maxTokens=${MAX_TOKENS}`)
   }
 
+  interrupt() {
+    const child = this.child
+    if (!child) return false
+    logLine(`interrupt requested child=${child.pid}`)
+    try { spawnSync('pkill', ['-TERM', '-P', String(child.pid)]) } catch { /* ignore */ }
+    try { child.kill('SIGTERM') } catch { /* ignore */ }
+    setTimeout(() => {
+      try { spawnSync('pkill', ['-KILL', '-P', String(child.pid)]) } catch { /* ignore */ }
+      if (this.child === child) { try { child.kill('SIGKILL') } catch { /* ignore */ } }
+    }, 1500)
+    return true
+  }
+
   request(method, params, timeoutMs = 300000) {
     const child = this.child
     if (!child) return Promise.reject(new Error('SDK 未启动'))
@@ -660,6 +673,7 @@ class SdkSession {
 const session = new SdkSession()
 let busy = false
 let busySince = 0
+let interruptRequested = false
 
 // 后台 subagent 完成 / 外部上下文注入：写入系统消息，并在空闲时自动唤醒主会话。
 const SUBAGENT_EVENTS = join(STATE_DIR, 'subagent-events.jsonl')
@@ -716,11 +730,17 @@ async function pumpSystemNotes() {
     if (r.text) appendTranscript({ ts: new Date().toISOString(), role: 'kairos', text: r.text })
     logLine(`system turn done textLen=${(r.text || '').length} endReason=${r.endReason}`)
   } catch (err) {
-    logLine(`system turn error: ${err.message.slice(0, 400)}`)
-    appendTranscript({ ts: new Date().toISOString(), role: 'system', text: `自动跟进失败：${err.message.slice(0, 300)}` })
+    if (interruptRequested) {
+      logLine('system turn interrupted by user')
+      appendTranscript({ ts: new Date().toISOString(), role: 'system', text: '（已打断）' })
+    } else {
+      logLine(`system turn error: ${err.message.slice(0, 400)}`)
+      appendTranscript({ ts: new Date().toISOString(), role: 'system', text: `自动跟进失败：${err.message.slice(0, 300)}` })
+    }
   } finally {
     busy = false
     busySince = 0
+    interruptRequested = false
     systemTurnRunning = false
     if (systemNoteQueue.length) setTimeout(() => pumpSystemNotes(), 300)
   }
@@ -739,11 +759,17 @@ async function pumpEvents() {
     if (r.text) appendTranscript({ ts: new Date().toISOString(), role: 'kairos', text: r.text })
     logLine(`event turn done textLen=${(r.text || '').length} endReason=${r.endReason}`)
   } catch (err) {
-    logLine(`event turn error: ${err.message.slice(0, 400)}`)
-    appendTranscript({ ts: new Date().toISOString(), role: 'system', text: `事件注入失败：${err.message.slice(0, 300)}` })
+    if (interruptRequested) {
+      logLine('event turn interrupted by user')
+      appendTranscript({ ts: new Date().toISOString(), role: 'system', text: '（已打断）' })
+    } else {
+      logLine(`event turn error: ${err.message.slice(0, 400)}`)
+      appendTranscript({ ts: new Date().toISOString(), role: 'system', text: `事件注入失败：${err.message.slice(0, 300)}` })
+    }
   } finally {
     busy = false
     busySince = 0
+    interruptRequested = false
     systemTurnRunning = false
     if (systemNoteQueue.length) setTimeout(() => pumpSystemNotes(), 300)
   }
@@ -908,6 +934,14 @@ async function handle(req, res) {
     return json(res, 200, { files: saved })
   }
 
+  if (path === '/api/interrupt' && req.method === 'POST') {
+    if (!busy) return json(res, 200, { ok: true, idle: true })
+    interruptRequested = true
+    const killed = session.interrupt()
+    logLine(`interrupt requested busy=${busy} killed=${killed}`)
+    return json(res, 202, { ok: true, interrupted: killed })
+  }
+
   if (path === '/api/turn' && req.method === 'POST') {
     if (busy) return json(res, 409, { error: '上一条还在处理' })
     let payload
@@ -986,7 +1020,7 @@ async function handle(req, res) {
       while (true) {
         try { r = await session.prompt(textForModel, images); break }
         catch (err) {
-          if (!crashRetry && /SDK 进程退出/.test(err.message)) {
+          if (!interruptRequested && !crashRetry && /SDK 进程退出/.test(err.message)) {
             crashRetry = true
             logLine(`turn crashed, restarting SDK session and retrying once: ${err.message.slice(0, 200)}`)
             write({ type: 'status', message: '会话进程退出，已自动重启并重试' })
@@ -1013,18 +1047,25 @@ async function handle(req, res) {
       appendTranscript({ ts: new Date().toISOString(), role: 'kairos', text: r.text })
       write({ type: 'done', ms: Date.now() - t0, usage: r.usage || null })
     } catch (err) {
-      logLine(`turn error: ${err.message}`)
-      let errMsg = err.message
-      if (/Unsupported or malformed image/i.test(errMsg)) {
-        errMsg = '图片格式无法识别（可能是截图元数据损坏）。已自动尝试修复，若仍失败请重新截图或换一张图片发送。'
-      } else if (/per-side pixel limit/i.test(errMsg)) {
-        errMsg = '图片太长，超过模型单边像素限制；已尝试自动切片，若仍失败请发原图或分段截图。'
+      if (interruptRequested) {
+        logLine('turn interrupted by user')
+        appendTranscript({ ts: new Date().toISOString(), role: 'system', text: '（已打断）' })
+        write({ type: 'interrupted', message: '已打断' })
+      } else {
+        logLine(`turn error: ${err.message}`)
+        let errMsg = err.message
+        if (/Unsupported or malformed image/i.test(errMsg)) {
+          errMsg = '图片格式无法识别（可能是截图元数据损坏）。已自动尝试修复，若仍失败请重新截图或换一张图片发送。'
+        } else if (/per-side pixel limit/i.test(errMsg)) {
+          errMsg = '图片太长，超过模型单边像素限制；已尝试自动切片，若仍失败请发原图或分段截图。'
+        }
+        write({ type: 'error', message: errMsg })
       }
-      write({ type: 'error', message: errMsg })
     } finally {
       clearInterval(heartbeat)
       busy = false
       busySince = 0
+      interruptRequested = false
       if (!res.destroyed) { try { res.end() } catch { /* ignore */ } }
       pumpSystemNotes()
     }
