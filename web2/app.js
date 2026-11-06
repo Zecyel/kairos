@@ -11,6 +11,7 @@ let lastKey = '';
 let olderLoaded = false;
 let hasOlderHistory = false;
 let historyLoading = false;
+let transcriptDetached = false;
 let pendingFiles = [];
 const memoryDirCache = new Map();
 const memoryDirLoading = new Set();
@@ -181,6 +182,13 @@ function fmtTime(ts) {
   try { return new Date(ts).toTimeString().slice(0, 5) } catch { return '' }
 }
 
+const pad2 = (n) => String(n).padStart(2, '0');
+function fmtDateTime(ts) {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
 async function api(path, options) {
   const res = await fetch(path, { credentials: 'same-origin', ...options });
   if (!res.ok) throw new Error((await res.text()).slice(0, 200));
@@ -197,9 +205,301 @@ function toast(message) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
 }
 
+/* ---------------- 历史对话搜索 ---------------- */
+
+const SEARCH_ROLE = { user: '你', kairos: 'Kairos', system: '系统' };
+const SEARCH_PAGE_SIZE = 200;
+const SEARCH_LIMIT = 20;
+const SEARCH_DEBOUNCE = 200;
+
+const searchState = {
+  index: null,
+  throughSeq: -1,
+  loadPromise: null,
+  results: [],
+  active: -1,
+  token: 0,
+  timer: null,
+  query: '',
+};
+
+function searchOpen() {
+  const box = $('#search-results');
+  return !!box && !box.classList.contains('hidden');
+}
+
+function setSearchExpanded(open) {
+  const input = $('#search-input');
+  if (input) input.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function showSearchMessage(message, kind = 'loading') {
+  const box = $('#search-results');
+  if (!box) return;
+  box.classList.remove('hidden');
+  box.innerHTML = '';
+  const status = document.createElement('div');
+  status.className = `search-status ${kind}`;
+  status.textContent = message;
+  box.appendChild(status);
+  setSearchExpanded(true);
+  $('#search-input')?.removeAttribute('aria-activedescendant');
+}
+
+function closeSearch() {
+  const box = $('#search-results');
+  if (box) box.classList.add('hidden');
+  searchState.active = -1;
+  setSearchExpanded(false);
+  $('#search-input')?.removeAttribute('aria-activedescendant');
+}
+
+/* 历史分页缓存：limit 固定 200，用 before=page.start 一直往前翻到 hasOlder=false。
+   后端 /api/history 是 append-only 的 chat.jsonl，seq 从 0 递增。 */
+function absorbSearchPage(page, bySeq) {
+  for (const entry of page?.entries || []) {
+    if (!entry || !Number.isInteger(entry.seq)) continue;
+    if (!SEARCH_ROLE[entry.role]) continue;
+    if (typeof entry.text !== 'string' || !entry.text) continue;
+    bySeq.set(entry.seq, entry);
+  }
+}
+
+async function loadSearchIndex() {
+  if (searchState.index) return searchState.index;
+  if (searchState.loadPromise) return searchState.loadPromise;
+  searchState.loadPromise = (async () => {
+    const bySeq = new Map();
+    let page = await (await api(`api/history?limit=${SEARCH_PAGE_SIZE}`)).json();
+    absorbSearchPage(page, bySeq);
+    let guard = 0;
+    while (page.hasOlder && guard++ < 1000) {
+      const before = Number(page.start);
+      if (!Number.isFinite(before) || before <= 0) break;
+      const next = await (await api(`api/history?before=${before}&limit=${SEARCH_PAGE_SIZE}`)).json();
+      const nextStart = Number(next.start);
+      if (!Array.isArray(next.entries) || !next.entries.length || nextStart >= before) break;
+      absorbSearchPage(next, bySeq);
+      page = next;
+    }
+    const entries = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+    searchState.index = entries;
+    searchState.throughSeq = entries.length ? entries[entries.length - 1].seq : -1;
+    return entries;
+  })().finally(() => { searchState.loadPromise = null; });
+  return searchState.loadPromise;
+}
+
+/* 轮询发现更新的消息后让缓存失效，下一次搜索重新分页；旧结果仍可点击。 */
+function noteSearchCache(entries) {
+  if (!searchState.index) return;
+  let latest = -1;
+  for (const entry of entries || []) {
+    if (Number.isInteger(entry.seq) && entry.seq > latest) latest = entry.seq;
+  }
+  if (latest > searchState.throughSeq) {
+    searchState.index = null;
+    searchState.throughSeq = -1;
+  }
+}
+
+function searchSnippet(text, query) {
+  const flat = String(text).replace(/\s+/g, ' ').trim();
+  const hit = flat.toLowerCase().indexOf(query.toLowerCase());
+  if (hit < 0) return flat.slice(0, 120) + (flat.length > 120 ? '…' : '');
+  const radius = 52;
+  let start = Math.max(0, hit - radius);
+  let end = Math.min(flat.length, hit + query.length + radius);
+  return `${start > 0 ? '…' : ''}${flat.slice(start, end)}${end < flat.length ? '…' : ''}`;
+}
+
+function highlightSnippet(text, query) {
+  if (!query) return esc(text);
+  const lower = text.toLowerCase();
+  const needle = query.toLowerCase();
+  let out = '';
+  let pos = 0;
+  while (pos <= text.length) {
+    const hit = lower.indexOf(needle, pos);
+    if (hit < 0) { out += esc(text.slice(pos)); break; }
+    out += esc(text.slice(pos, hit));
+    out += `<mark>${esc(text.slice(hit, hit + needle.length))}</mark>`;
+    pos = hit + needle.length;
+  }
+  return out;
+}
+
+function renderSearchResults() {
+  const box = $('#search-results');
+  if (!box) return;
+  box.classList.remove('hidden');
+  box.innerHTML = '';
+  const query = searchState.query;
+  searchState.results.forEach((entry, i) => {
+    const hit = document.createElement('button');
+    hit.type = 'button';
+    hit.className = 'search-hit';
+    hit.id = `search-hit-${entry.seq}`;
+    hit.dataset.seq = String(entry.seq);
+    hit.setAttribute('role', 'option');
+    hit.setAttribute('aria-selected', 'false');
+
+    const meta = document.createElement('span');
+    meta.className = 'search-hit-meta';
+    const role = document.createElement('span');
+    role.className = `search-role ${entry.role}`;
+    role.textContent = SEARCH_ROLE[entry.role] || entry.role;
+    const time = document.createElement('span');
+    time.className = 'search-hit-time';
+    time.textContent = fmtDateTime(entry.ts);
+    meta.append(role, time);
+
+    const snippet = document.createElement('span');
+    snippet.className = 'search-hit-text';
+    snippet.innerHTML = highlightSnippet(searchSnippet(entry.text, query), query);
+    hit.append(meta, snippet);
+    hit.addEventListener('mousemove', () => setSearchActive(i, false));
+    hit.addEventListener('click', () => openSearchResult(entry));
+    box.appendChild(hit);
+  });
+  setSearchExpanded(true);
+  setSearchActive(searchState.active < 0 ? 0 : searchState.active, true);
+}
+
+function setSearchActive(index, scroll) {
+  if (!searchState.results.length) return;
+  const next = Math.max(0, Math.min(searchState.results.length - 1, index));
+  searchState.active = next;
+  $$('#search-results .search-hit').forEach((el, i) => {
+    const active = i === next;
+    el.classList.toggle('active', active);
+    el.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  const active = $('#search-results .search-hit.active');
+  if (active) {
+    $('#search-input')?.setAttribute('aria-activedescendant', active.id);
+    if (scroll) active.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+async function runSearch(query) {
+  const token = ++searchState.token;
+  searchState.query = query;
+  searchState.results = [];
+  searchState.active = -1;
+  showSearchMessage('正在加载全部历史…', 'loading');
+  try {
+    const entries = await loadSearchIndex();
+    if (token !== searchState.token) return;
+    const needle = query.toLowerCase();
+    const hits = [];
+    for (let i = entries.length - 1; i >= 0 && hits.length < SEARCH_LIMIT; i--) {
+      const entry = entries[i];
+      if (String(entry.text).toLowerCase().includes(needle)) hits.push(entry);
+    }
+    searchState.results = hits;
+    if (!hits.length) {
+      showSearchMessage(`没有找到包含“${query}”的消息`, 'empty');
+      return;
+    }
+    renderSearchResults();
+  } catch (err) {
+    if (token !== searchState.token) return;
+    searchState.results = [];
+    showSearchMessage(`搜索失败：${err.message || '请稍后重试'}`, 'error');
+  }
+}
+
+function onSearchInput() {
+  const input = $('#search-input');
+  const query = String(input?.value || '').trim();
+  clearTimeout(searchState.timer);
+  searchState.token++;
+  if (!query) {
+    searchState.query = '';
+    searchState.results = [];
+    closeSearch();
+    return;
+  }
+  showSearchMessage('搜索中…', 'loading');
+  searchState.timer = setTimeout(() => runSearch(query), SEARCH_DEBOUNCE);
+}
+
+function onSearchKeydown(e) {
+  if (e.isComposing) return;
+  if (e.key === 'Escape') {
+    if (searchOpen()) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSearch();
+    }
+    return;
+  }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!searchState.results.length) return;
+    e.preventDefault();
+    if (!searchOpen()) { renderSearchResults(); return; }
+    const delta = e.key === 'ArrowDown' ? 1 : -1;
+    const next = (searchState.active + delta + searchState.results.length) % searchState.results.length;
+    setSearchActive(next, true);
+    return;
+  }
+  if (e.key === 'Enter' && searchOpen() && searchState.active >= 0) {
+    const entry = searchState.results[searchState.active];
+    if (!entry) return;
+    e.preventDefault();
+    openSearchResult(entry);
+  }
+}
+
+function scrollToSearchTarget(seq) {
+  const el = document.querySelector(`#messages [data-seq="${seq}"]`);
+  if (!el) return;
+  const view = $('#view-chat');
+  const vr = view.getBoundingClientRect();
+  const er = el.getBoundingClientRect();
+  view.scrollTop += (er.top - vr.top) - (vr.height - er.height) / 2;
+  el.classList.add('search-target');
+  setTimeout(() => el.classList.remove('search-target'), 2600);
+}
+
+async function openSearchResult(entry) {
+  closeSearch();
+  $('#search-input')?.blur();
+  try {
+    const before = Number(entry.seq) + 11;
+    const res = await api(`api/history?before=${before}&limit=21`);
+    const page = await res.json();
+    const entries = Array.isArray(page.entries) ? page.entries : [];
+    if (!entries.some((e) => e.seq === entry.seq)) throw new Error('目标消息已不在历史中');
+    state.transcript = entries;
+    transcriptDetached = true;
+    olderLoaded = true;
+    hasOlderHistory = !!page.hasOlder;
+    lastKey = '';
+    switchView('chat');
+    renderMessages(true);
+    scrollToSearchTarget(entry.seq);
+  } catch (err) {
+    toast(`打开搜索结果失败：${err.message}`);
+  }
+}
+
+async function exitDetachedToLatest() {
+  transcriptDetached = false;
+  olderLoaded = false;
+  lastKey = '';
+  try {
+    await loadState();
+    scrollToBottom();
+  } catch (err) {
+    toast(`回到最新消息失败：${err.message}`);
+  }
+}
+
 /* ---------------- 导航计数 ---------------- */
 
-const NAV_KEYS = { chat: 'turns', memory: 'memory', artifacts: 'artifacts', tasks: 'tasks' };
+const NAV_KEYS = { chat: 'turns', memory: 'memory', artifacts: 'artifacts' };
 
 function renderCounts() {
   for (const btn of $$('#nav .nav-item')) {
@@ -229,7 +529,7 @@ function renderSkeleton() {
 
 function renderMessages(force = false) {
   const history = state.transcript || [];
-  const key = history.length + ':' + (history[history.length - 1]?.ts || '');
+  const key = `${transcriptDetached ? 'detached:' : ''}${history.length}:${history[0]?.seq ?? ''}:${history[history.length - 1]?.seq ?? history[history.length - 1]?.ts ?? ''}`;
   if (!force && key === lastKey) return;
   lastKey = key;
   const stick = nearBottom() || history.length <= 1;
@@ -251,6 +551,18 @@ function renderMessages(force = false) {
     bindSuggestions();
     return;
   }
+  if (transcriptDetached) {
+    const note = document.createElement('div');
+    note.className = 'detached-note';
+    const text = document.createElement('span');
+    text.textContent = '正在查看搜索结果附近的消息';
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.textContent = '回到最新';
+    back.addEventListener('click', () => exitDetachedToLatest());
+    note.append(text, back);
+    box.appendChild(note);
+  }
   if (hasOlderHistory) {
     const more = document.createElement('div');
     more.className = 'load-older';
@@ -262,12 +574,14 @@ function renderMessages(force = false) {
     if (m.role === 'system') {
       const d = document.createElement('div');
       d.className = 'sep';
+      if (Number.isInteger(m.seq)) d.dataset.seq = String(m.seq);
       d.textContent = m.text;
       box.appendChild(d);
       continue;
     }
     const wrap = document.createElement('div');
     wrap.className = `msg ${m.role === 'user' ? 'user' : 'assistant'}`;
+    if (Number.isInteger(m.seq)) wrap.dataset.seq = String(m.seq);
     const time = document.createElement('div');
     time.className = 'time';
     if (m.role === 'user') {
@@ -500,6 +814,7 @@ let replyTicker = null;
 function pendingBubble() { return $('#messages .msg.pending'); }
 
 function ensurePendingBubble() {
+  if (transcriptDetached) return;
   if (!state.session?.busy || pendingBubble()) return;
   const history = state.transcript || [];
   if (!history.length || history[history.length - 1].role !== 'user') return;
@@ -537,7 +852,7 @@ function applyBusyState() {
   setSession(true);
   pendingBubble()?.remove();
   const history = state.transcript || [];
-  if (history.length && history[history.length - 1].role === 'user' && !$('#messages .no-reply')) {
+  if (!transcriptDetached && history.length && history[history.length - 1].role === 'user' && !$('#messages .no-reply')) {
     const holder = document.createElement('div');
     holder.className = 'msg assistant no-reply';
     holder.innerHTML = '<div class="body"><span class="error">这条消息没有收到回复，可能中途断开了。等一下可以重发。</span></div>';
@@ -549,7 +864,12 @@ async function loadState() {
   const res = await api('api/state');
   const data = await res.json();
   const prev = state.transcript || [];
-  if (olderLoaded) {
+  noteSearchCache(data.transcript || []);
+  if (transcriptDetached) {
+    // 搜索跳转后只展示目标消息附近的窗口；轮询不能把最新 40 条直接拼到旧窗口后面。
+    data.transcript = prev;
+    data.transcriptHasOlder = hasOlderHistory;
+  } else if (olderLoaded) {
     const maxSeq = prev.reduce((m, e) => (e.seq !== undefined ? Math.max(m, e.seq) : m), -1);
     const added = (data.transcript || []).filter((e) => e.seq !== undefined && e.seq > maxSeq);
     data.transcript = [...prev.filter((e) => e.seq !== undefined), ...added];
@@ -563,7 +883,6 @@ async function loadState() {
   renderRailMemory();
   renderMemoryList();
   renderArtifacts();
-  renderTasks();
   renderPanelMemory();
   applyBusyState();
   const note = $('#panel-note');
@@ -585,6 +904,7 @@ function syncSendState() {
 
 async function sendTurn(text, files = []) {
   if (sending) return;
+  if (transcriptDetached) await exitDetachedToLatest();
   sending = true;
   $('#send').classList.add('sending');
   syncSendState();
@@ -944,11 +1264,6 @@ function renderArtifacts() {
   else for (const a of state.artifacts.slice(0, 3)) panel.appendChild(artifactRow(a, true));
 }
 
-function renderTasks() {
-  $('#task-rows').innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">还没有启用定时任务</span><span class="row-sub">日简报 / 记忆整理 / 周复盘，接 schedule 后出现在这里</span></span></div>';
-  $('#panel-tasks').innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">未启用</span></span></div>';
-}
-
 function renderPanelMemory() {
   const box = $('#panel-memory');
   box.innerHTML = '';
@@ -1034,11 +1349,11 @@ function openArtifact(a) {
 
 /* ---------------- 视图 / 主题 ---------------- */
 
-const VIEW_TITLES = { chat: '主线对话', memory: '记忆', artifacts: '产物', tasks: '任务' };
-const VIEW_META = { chat: '持续会话 · 未压缩', memory: '文件是唯一真相源', artifacts: '工作区里的页面、图片、报告', tasks: '定时任务' };
+const VIEW_TITLES = { chat: '主线对话', memory: '记忆', artifacts: '产物' };
+const VIEW_META = { chat: '持续会话 · 未压缩', memory: '文件是唯一真相源', artifacts: '工作区里的页面、图片、报告' };
 
 function switchView(name) {
-  for (const v of ['chat', 'memory', 'artifacts', 'tasks']) {
+  for (const v of ['chat', 'memory', 'artifacts']) {
     $(`#view-${v}`).classList.toggle('hidden', v !== name);
   }
   $$('#nav .nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
@@ -1289,6 +1604,18 @@ async function init() {
   $$('#mobile-tabs button').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
   $$('.swatch').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.themeSet)));
 
+  const searchInput = $('#search-input');
+  searchInput?.addEventListener('input', onSearchInput);
+  searchInput?.addEventListener('keydown', onSearchKeydown);
+  searchInput?.addEventListener('focus', () => {
+    if (!searchState.results.length) return;
+    if (searchState.query !== searchInput.value.trim()) return;
+    if (!searchOpen()) renderSearchResults();
+  });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#search-wrap')) closeSearch();
+  });
+
   $('#composer').addEventListener('submit', (e) => {
     e.preventDefault();
     const input = $('#input');
@@ -1387,7 +1714,11 @@ async function init() {
 
   $('#modal-close').addEventListener('click', () => $('#modal').classList.add('hidden'));
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') $('#modal').classList.add('hidden'); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#modal').classList.add('hidden'); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    closeSearch();
+    $('#modal').classList.add('hidden');
+  });
 
   try {
     await loadState();
