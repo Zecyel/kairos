@@ -25,6 +25,7 @@ const INJECT_TOKEN = join(STATE_DIR, 'inject.token')
 const INJECT_LOG = join(STATE_DIR, 'inject.log')
 const BOOT_FILE = join(STATE_DIR, 'boot.md')
 const VAULT = process.env.KAIROS_VAULT || '/root/.kairos/vault/secrets.env'
+const MODEL_CONFIG = join(STATE_DIR, 'model-config.json')
 const DSH_BIN = process.env.KAIROS_DSH_BIN || new URL('../node_modules/.bin/dsh', import.meta.url).pathname
 function logLine(message) {
   const line = `[${new Date().toISOString()}] ${message}\n`
@@ -153,6 +154,18 @@ function readKey() {
   const text = readFileSync(VAULT, 'utf8')
   const m = /^DEEPSEEK_API_KEY=(.*)$/m.exec(text)
   return m ? m[1].trim() : process.env.DEEPSEEK_API_KEY || ''
+}
+
+function readModelConfig() {
+  const fallback = { baseURL: 'https://api.deepseek.com/anthropic', model: 'deepseek-flash' }
+  try {
+    const raw = JSON.parse(readFileSync(MODEL_CONFIG, 'utf8'))
+    const baseURL = new URL(String(raw.baseURL || fallback.baseURL))
+    if (!['http:', 'https:'].includes(baseURL.protocol) || baseURL.username || baseURL.password || baseURL.search || baseURL.hash) return fallback
+    const model = String(raw.model || fallback.model).trim()
+    if (!/^[A-Za-z0-9._:/-]{1,160}$/.test(model)) return fallback
+    return { baseURL: baseURL.toString().replace(/\/+$/, ''), model }
+  } catch { return fallback }
 }
 
 function json(res, status, value) {
@@ -495,6 +508,7 @@ class SdkSession {
   }
 
   async start() {
+    const modelConfig = readModelConfig()
     const child = spawn(this.bin(), ['--profile', 'sdk'], {
       cwd: WORKSPACE,
       env: {
@@ -503,6 +517,7 @@ class SdkSession {
         DSH_HOME,
         DSH_PERMISSION_MODE: 'danger-full-access',
         DEEPSEEK_API_KEY: readKey(),
+        DEEPSEEK_BASE_URL: modelConfig.baseURL,
         // 容器没有 IPv6 路由；web_fetch 用默认 DNS 顺序会先连 AAAA 然后 ENETUNREACH
         NODE_OPTIONS: [process.env.NODE_OPTIONS, '--dns-result-order=ipv4first', '--unhandled-rejections=warn'].filter(Boolean).join(' '),
         PATH: dirname(process.execPath) + ':' + (process.env.PATH || ''),
@@ -531,7 +546,7 @@ class SdkSession {
     await this.request('initialize', {
       cwd: WORKSPACE,
       provider: 'deepseek-official',
-      model: 'deepseek-flash',
+      model: modelConfig.model,
       maxTokens: MAX_TOKENS,
     }, 60000)
     this.ready = true

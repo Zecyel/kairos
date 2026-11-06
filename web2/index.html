@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/kairos-icon-192.png">
   <link rel="apple-touch-icon" sizes="256x256" href="assets/icons/kairos-icon-256.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=11">
+  <link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
   <div class="app">
@@ -28,6 +28,7 @@
         <button class="nav-item active" data-view="chat"><span>对话</span></button>
         <button class="nav-item" data-view="memory"><span>记忆</span></button>
         <button class="nav-item" data-view="artifacts"><span>产物</span></button>
+        <button class="nav-item" data-view="settings"><span>设置</span></button>
       </nav>
 
       <div class="rail-block">
@@ -94,6 +95,44 @@
         </div>
       </section>
 
+      <section class="view hidden" id="view-settings">
+        <div class="content settings-content">
+          <div class="section-head">
+            <div class="label">设置</div>
+            <div class="hint">保存后点“重连模型”生效</div>
+          </div>
+
+          <div class="settings-card">
+            <div class="settings-card-head">
+              <div><div class="settings-title">网页配色</div><div class="settings-desc">只影响这台浏览器</div></div>
+            </div>
+            <div class="themes settings-themes" role="group" aria-label="配色">
+              <button class="swatch active" data-theme-set="graphite" title="石墨"><i></i><span>石墨</span></button>
+              <button class="swatch" data-theme-set="obsidian" title="曜石"><i></i><span>曜石</span></button>
+              <button class="swatch" data-theme-set="umber" title="深褐"><i></i><span>深褐</span></button>
+              <button class="swatch" data-theme-set="slate" title="板岩"><i></i><span>板岩</span></button>
+              <button class="swatch" data-theme-set="moss" title="苔原"><i></i><span>苔原</span></button>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <div class="settings-card-head">
+              <div><div class="settings-title">模型接口</div><div class="settings-desc">DSH 调用的模型接口，不是本站地址。支持 DeepSeek Messages 兼容端点。</div></div>
+            </div>
+            <label class="settings-field">Base URL<input id="model-base" type="url" spellcheck="false" placeholder="https://api.deepseek.com/anthropic"></label>
+            <label class="settings-field">Model ID<input id="model-id" type="text" spellcheck="false" placeholder="deepseek-flash"></label>
+            <label class="settings-field">API Key<input id="model-key" type="password" autocomplete="new-password" placeholder="未配置"><span class="settings-note" id="model-key-state">未配置</span></label>
+            <div class="settings-actions">
+              <button type="button" class="settings-btn primary" id="model-save">保存配置</button>
+              <button type="button" class="settings-btn" id="model-clear-key">清除 Key</button>
+              <button type="button" class="settings-btn" id="model-reconnect">重连模型</button>
+            </div>
+            <div class="settings-status" id="settings-status" role="status"></div>
+            <div class="settings-note">Key 只写不读：保存后只显示“已配置”，页面永远不会回显。重连会重置模型上下文，页面和聊天记录保留。</div>
+          </div>
+        </div>
+      </section>
+
       <form class="composer" id="composer">
         <div class="composer-resize" id="composer-resize" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="拖动调整输入框高度，双击恢复自动" title="拖动调整高度 · 双击恢复自动"><span></span></div>
         <div class="attachments hidden" id="attachments"></div>
@@ -130,6 +169,7 @@
     <button class="active" data-view="chat">对话</button>
     <button data-view="memory">记忆</button>
     <button data-view="artifacts">产物</button>
+    <button data-view="settings">设置</button>
   </nav>
 
   <div class="modal hidden" id="modal">
@@ -141,6 +181,6 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="app.js?v=36"></script>
+  <script src="app.js?v=37"></script>
 </body>
 </html>

@@ -209,14 +209,10 @@ function toast(message) {
 /* ---------------- 历史对话搜索 ---------------- */
 
 const SEARCH_ROLE = { user: '你', kairos: 'Kairos', system: '系统' };
-const SEARCH_PAGE_SIZE = 200;
 const SEARCH_LIMIT = 20;
 const SEARCH_DEBOUNCE = 200;
 
 const searchState = {
-  index: null,
-  throughSeq: -1,
-  loadPromise: null,
   results: [],
   active: -1,
   token: 0,
@@ -253,55 +249,6 @@ function closeSearch() {
   searchState.active = -1;
   setSearchExpanded(false);
   $('#search-input')?.removeAttribute('aria-activedescendant');
-}
-
-/* 历史分页缓存：limit 固定 200，用 before=page.start 一直往前翻到 hasOlder=false。
-   后端 /api/history 是 append-only 的 chat.jsonl，seq 从 0 递增。 */
-function absorbSearchPage(page, bySeq) {
-  for (const entry of page?.entries || []) {
-    if (!entry || !Number.isInteger(entry.seq)) continue;
-    if (!SEARCH_ROLE[entry.role]) continue;
-    if (typeof entry.text !== 'string' || !entry.text) continue;
-    bySeq.set(entry.seq, entry);
-  }
-}
-
-async function loadSearchIndex() {
-  if (searchState.index) return searchState.index;
-  if (searchState.loadPromise) return searchState.loadPromise;
-  searchState.loadPromise = (async () => {
-    const bySeq = new Map();
-    let page = await (await api(`api/history?limit=${SEARCH_PAGE_SIZE}`)).json();
-    absorbSearchPage(page, bySeq);
-    let guard = 0;
-    while (page.hasOlder && guard++ < 1000) {
-      const before = Number(page.start);
-      if (!Number.isFinite(before) || before <= 0) break;
-      const next = await (await api(`api/history?before=${before}&limit=${SEARCH_PAGE_SIZE}`)).json();
-      const nextStart = Number(next.start);
-      if (!Array.isArray(next.entries) || !next.entries.length || nextStart >= before) break;
-      absorbSearchPage(next, bySeq);
-      page = next;
-    }
-    const entries = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
-    searchState.index = entries;
-    searchState.throughSeq = entries.length ? entries[entries.length - 1].seq : -1;
-    return entries;
-  })().finally(() => { searchState.loadPromise = null; });
-  return searchState.loadPromise;
-}
-
-/* 轮询发现更新的消息后让缓存失效，下一次搜索重新分页；旧结果仍可点击。 */
-function noteSearchCache(entries) {
-  if (!searchState.index) return;
-  let latest = -1;
-  for (const entry of entries || []) {
-    if (Number.isInteger(entry.seq) && entry.seq > latest) latest = entry.seq;
-  }
-  if (latest > searchState.throughSeq) {
-    searchState.index = null;
-    searchState.throughSeq = -1;
-  }
 }
 
 function searchSnippet(text, query) {
@@ -388,18 +335,19 @@ async function runSearch(query) {
   searchState.query = query;
   searchState.results = [];
   searchState.active = -1;
-  showSearchMessage('正在加载全部历史…', 'loading');
+  showSearchMessage('正在搜索…', 'loading');
   try {
-    const entries = await loadSearchIndex();
+    const res = await api(`api/search?q=${encodeURIComponent(query)}&limit=${SEARCH_LIMIT}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '搜索失败');
     if (token !== searchState.token) return;
-    const needle = query.toLowerCase();
-    const hits = [];
-    for (let i = entries.length - 1; i >= 0 && hits.length < SEARCH_LIMIT; i--) {
-      const entry = entries[i];
-      if (String(entry.text).toLowerCase().includes(needle)) hits.push(entry);
-    }
-    searchState.results = hits;
-    if (!hits.length) {
+    searchState.results = (data.results || []).map((r) => ({
+      seq: r.seq,
+      role: r.role,
+      ts: r.ts,
+      text: r.snippet || '',
+    }));
+    if (!searchState.results.length) {
       showSearchMessage(`没有找到包含“${query}”的消息`, 'empty');
       return;
     }
@@ -507,6 +455,10 @@ const NAV_KEYS = { chat: 'turns', memory: 'memory', artifacts: 'artifacts' };
 function renderCounts() {
   for (const btn of $$('#nav .nav-item')) {
     const key = NAV_KEYS[btn.dataset.view];
+    if (!key) {
+      btn.querySelector('em')?.remove();
+      continue;
+    }
     const value = key === 'turns'
       ? Number(state.session?.turns || 0)
       : Number(state.counts[key] || 0);
@@ -901,7 +853,6 @@ async function loadState() {
   const data = await res.json();
   const prev = state.transcript || [];
   const prevHasNewer = hasNewerHistory;
-  noteSearchCache(data.transcript || []);
   if (transcriptDetached) {
     // 搜索跳转后只展示目标消息附近的窗口；轮询不能把最新 40 条直接拼到旧窗口后面。
     data.transcript = prev;
@@ -1389,11 +1340,11 @@ function openArtifact(a) {
 
 /* ---------------- 视图 / 主题 ---------------- */
 
-const VIEW_TITLES = { chat: '主线对话', memory: '记忆', artifacts: '产物' };
-const VIEW_META = { chat: '持续会话 · 未压缩', memory: '文件是唯一真相源', artifacts: '工作区里的页面、图片、报告' };
+const VIEW_TITLES = { chat: '主线对话', memory: '记忆', artifacts: '产物', settings: '设置' };
+const VIEW_META = { chat: '持续会话 · 未压缩', memory: '文件是唯一真相源', artifacts: '工作区里的页面、图片、报告', settings: '外观与模型连接' };
 
 function switchView(name) {
-  for (const v of ['chat', 'memory', 'artifacts']) {
+  for (const v of ['chat', 'memory', 'artifacts', 'settings']) {
     $(`#view-${v}`).classList.toggle('hidden', v !== name);
   }
   $$('#nav .nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
@@ -1405,6 +1356,7 @@ function switchView(name) {
   const composer = $('#composer');
   if (composer) composer.classList.toggle('hidden', name !== 'chat');
   if (name === 'chat') { lastKey = ''; renderMessages(true); }
+  if (name === 'settings') loadModelSettings();
   updateScrollButton();
 }
 
@@ -1417,6 +1369,117 @@ function setTheme(name, persist = true) {
   const tag = document.querySelector('meta[name="theme-color"]');
   if (tag) tag.setAttribute('content', THEME_COLOR[name]);
   if (persist) localStorage.setItem('kairos-theme', name);
+}
+
+/* ---------------- 设置 ---------------- */
+
+let modelSettingsLoading = false;
+
+function setSettingsStatus(text, kind = '') {
+  const el = $('#settings-status');
+  if (!el) return;
+  el.textContent = text || '';
+  el.className = `settings-status ${kind}`;
+}
+
+async function loadModelSettings() {
+  if (modelSettingsLoading) return;
+  modelSettingsLoading = true;
+  try {
+    const res = await api('api/model-config');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '读取失败');
+    $('#model-base').value = data.baseURL || '';
+    $('#model-id').value = data.model || '';
+    const key = $('#model-key');
+    key.value = '';
+    key.placeholder = data.hasKey ? '已配置（只写不读，留空不修改）' : '未配置';
+    $('#model-key-state').textContent = data.hasKey ? 'API Key 已配置' : 'API Key 未配置';
+    setSettingsStatus('');
+  } catch (err) {
+    setSettingsStatus(`读取模型配置失败：${err.message}`, 'error');
+  } finally {
+    modelSettingsLoading = false;
+  }
+}
+
+async function saveModelSettings() {
+  const btn = $('#model-save');
+  const baseURL = $('#model-base').value.trim();
+  const model = $('#model-id').value.trim();
+  const key = $('#model-key').value.trim();
+  if (!baseURL || !model) { setSettingsStatus('Base URL 和 Model ID 不能为空', 'error'); return; }
+  if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
+  try {
+    const body = { baseURL, model };
+    if (key) body.apiKey = key;
+    const res = await api('api/model-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '保存失败');
+    $('#model-key').value = '';
+    $('#model-key').placeholder = data.hasKey ? '已配置（只写不读，留空不修改）' : '未配置';
+    $('#model-key-state').textContent = data.hasKey ? 'API Key 已配置' : 'API Key 未配置';
+    setSettingsStatus('已保存。点“重连模型”后生效。', 'ok');
+  } catch (err) {
+    setSettingsStatus(`保存失败：${err.message}`, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '保存配置'; }
+  }
+}
+
+async function clearModelKey() {
+  if (!confirm('清除已保存的 API Key？清除后模型无法调用，直到重新填写并重连。')) return;
+  const btn = $('#model-clear-key');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('api/model-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clearKey: true }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '清除失败');
+    $('#model-key').value = '';
+    $('#model-key').placeholder = '未配置';
+    $('#model-key-state').textContent = 'API Key 未配置';
+    setSettingsStatus('API Key 已清除。', 'ok');
+  } catch (err) {
+    setSettingsStatus(`清除失败：${err.message}`, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function reconnectModel() {
+  const btn = $('#model-reconnect');
+  if (btn) { btn.disabled = true; btn.textContent = '重连中…'; }
+  setSettingsStatus('正在重连模型会话…');
+  try {
+    const res = await api('api/reconnect', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '重连失败');
+    setSettingsStatus('网关正在重启，等待恢复…');
+    let ok = false;
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      try {
+        const health = await api('api/health');
+        if (health.ok) { ok = true; break; }
+      } catch { /* gateway restarting */ }
+    }
+    if (!ok) throw new Error('等待网关恢复超时，刷新页面重试');
+    await loadState();
+    await loadModelSettings();
+    setSettingsStatus('已重连。新配置已生效。', 'ok');
+  } catch (err) {
+    setSettingsStatus(`重连失败：${err.message}`, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '重连模型'; }
+  }
 }
 
 /* ---------------- 移动端视口 ---------------- */
@@ -1643,6 +1706,9 @@ async function init() {
   $$('#nav .nav-item').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
   $$('#mobile-tabs button').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
   $$('.swatch').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.themeSet)));
+  $('#model-save')?.addEventListener('click', saveModelSettings);
+  $('#model-clear-key')?.addEventListener('click', clearModelKey);
+  $('#model-reconnect')?.addEventListener('click', reconnectModel);
 
   const searchInput = $('#search-input');
   searchInput?.addEventListener('input', onSearchInput);
