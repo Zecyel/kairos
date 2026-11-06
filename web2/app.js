@@ -1356,7 +1356,7 @@ function switchView(name) {
   const composer = $('#composer');
   if (composer) composer.classList.toggle('hidden', name !== 'chat');
   if (name === 'chat') { lastKey = ''; renderMessages(true); }
-  if (name === 'settings') loadModelSettings();
+  if (name === 'settings') loadChannels();
   updateScrollButton();
 }
 
@@ -1373,7 +1373,8 @@ function setTheme(name, persist = true) {
 
 /* ---------------- 设置 ---------------- */
 
-let modelSettingsLoading = false;
+let channelsLoading = false;
+let channelEditorId = null;
 
 function setSettingsStatus(text, kind = '') {
   const el = $('#settings-status');
@@ -1382,75 +1383,154 @@ function setSettingsStatus(text, kind = '') {
   el.className = `settings-status ${kind}`;
 }
 
-async function loadModelSettings() {
-  if (modelSettingsLoading) return;
-  modelSettingsLoading = true;
-  try {
-    const res = await api('api/model-config');
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || '读取失败');
-    $('#model-base').value = data.baseURL || '';
-    $('#model-id').value = data.model || '';
-    const key = $('#model-key');
-    key.value = '';
-    key.placeholder = data.hasKey ? '已配置（只写不读，留空不修改）' : '未配置';
-    $('#model-key-state').textContent = data.hasKey ? 'API Key 已配置' : 'API Key 未配置';
-    setSettingsStatus('');
-  } catch (err) {
-    setSettingsStatus(`读取模型配置失败：${err.message}`, 'error');
-  } finally {
-    modelSettingsLoading = false;
+function setChannelStatus(text, kind = '') {
+  const el = $('#channel-status');
+  if (!el) return;
+  el.textContent = text || '';
+  el.className = `settings-status ${kind}`;
+}
+
+function channelKeyLabel(channel) {
+  return channel.hasKey ? 'Key 已配置' : 'Key 未配置';
+}
+
+function renderChannels(data) {
+  const list = $('#channel-list');
+  if (!list) return;
+  list.innerHTML = '';
+  const channels = data.channels || [];
+  if (!channels.length) {
+    const empty = document.createElement('div');
+    empty.className = 'channel-empty';
+    empty.textContent = '还没有渠道，点右上角“添加渠道”。';
+    list.appendChild(empty);
+    return;
+  }
+  for (const channel of channels) {
+    const row = document.createElement('div');
+    row.className = `channel-row${channel.active ? ' active' : ''}`;
+
+    const main = document.createElement('div');
+    main.className = 'channel-main';
+    const nameLine = document.createElement('div');
+    nameLine.className = 'channel-name';
+    const name = document.createElement('span');
+    name.textContent = channel.name;
+    nameLine.appendChild(name);
+    if (channel.active) {
+      const badge = document.createElement('span');
+      badge.className = 'channel-badge';
+      badge.textContent = '使用中';
+      nameLine.appendChild(badge);
+    }
+    const meta = document.createElement('div');
+    meta.className = 'channel-meta';
+    meta.textContent = `${channel.baseURL} · ${channel.model}`;
+    const key = document.createElement('div');
+    key.className = 'channel-key';
+    key.textContent = channelKeyLabel(channel);
+    main.append(nameLine, meta, key);
+
+    const actions = document.createElement('div');
+    actions.className = 'channel-actions';
+    const use = document.createElement('button');
+    use.type = 'button';
+    use.className = 'settings-btn';
+    use.textContent = channel.active ? '使用中' : '切换';
+    use.disabled = channel.active;
+    use.addEventListener('click', () => activateChannel(channel.id));
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'settings-btn';
+    edit.textContent = '编辑';
+    edit.addEventListener('click', () => openChannelEditor(channel));
+    actions.append(use, edit);
+
+    row.append(main, actions);
+    list.appendChild(row);
   }
 }
 
-async function saveModelSettings() {
-  const btn = $('#model-save');
-  const baseURL = $('#model-base').value.trim();
-  const model = $('#model-id').value.trim();
-  const key = $('#model-key').value.trim();
-  if (!baseURL || !model) { setSettingsStatus('Base URL 和 Model ID 不能为空', 'error'); return; }
+async function loadChannels() {
+  if (channelsLoading) return;
+  channelsLoading = true;
+  try {
+    const res = await api('api/channels');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '读取失败');
+    renderChannels(data);
+  } catch (err) {
+    setSettingsStatus(`读取渠道失败：${err.message}`, 'error');
+  } finally {
+    channelsLoading = false;
+  }
+}
+
+function openChannelEditor(channel = null) {
+  channelEditorId = channel?.id || null;
+  $('#channel-editor-title').textContent = channel ? '编辑渠道' : '添加渠道';
+  $('#channel-name').value = channel?.name || '';
+  $('#channel-base').value = channel?.baseURL || 'https://api.deepseek.com/anthropic';
+  $('#channel-model').value = channel?.model || 'deepseek-flash';
+  const key = $('#channel-key');
+  key.value = '';
+  key.placeholder = channel?.hasKey ? '已配置（留空不修改）' : '未配置';
+  $('#channel-key-state').textContent = channel?.hasKey ? 'Key 已配置；留空表示不修改。' : 'Key 未配置；只写不读。';
+  setChannelStatus('');
+  $('#channel-editor').classList.remove('hidden');
+  $('#channel-name').focus();
+}
+
+function closeChannelEditor() {
+  channelEditorId = null;
+  $('#channel-editor').classList.add('hidden');
+  setChannelStatus('');
+}
+
+async function saveChannel() {
+  const btn = $('#channel-save');
+  const name = $('#channel-name').value.trim();
+  const baseURL = $('#channel-base').value.trim();
+  const model = $('#channel-model').value.trim();
+  const key = $('#channel-key').value.trim();
+  if (!name || !baseURL || !model) { setChannelStatus('名称、Base URL、Model ID 都不能为空', 'error'); return; }
   if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
   try {
-    const body = { baseURL, model };
+    const body = { name, baseURL, model };
+    if (channelEditorId) body.id = channelEditorId;
     if (key) body.apiKey = key;
-    const res = await api('api/model-config', {
+    const res = await api('api/channels', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '保存失败');
-    $('#model-key').value = '';
-    $('#model-key').placeholder = data.hasKey ? '已配置（只写不读，留空不修改）' : '未配置';
-    $('#model-key-state').textContent = data.hasKey ? 'API Key 已配置' : 'API Key 未配置';
-    setSettingsStatus('已保存。点“重连模型”后生效。', 'ok');
+    const wasEditing = !!channelEditorId;
+    closeChannelEditor();
+    await loadChannels();
+    setSettingsStatus(wasEditing ? '渠道已更新。切换或重连后生效。' : '渠道已添加。点“切换”选中它。', 'ok');
   } catch (err) {
-    setSettingsStatus(`保存失败：${err.message}`, 'error');
+    setChannelStatus(`保存失败：${err.message}`, 'error');
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '保存配置'; }
+    if (btn) { btn.disabled = false; btn.textContent = '保存渠道'; }
   }
 }
 
-async function clearModelKey() {
-  if (!confirm('清除已保存的 API Key？清除后模型无法调用，直到重新填写并重连。')) return;
-  const btn = $('#model-clear-key');
-  if (btn) btn.disabled = true;
+async function activateChannel(id) {
+  setSettingsStatus('正在切换渠道…');
   try {
-    const res = await api('api/model-config', {
+    const res = await api('api/channels/activate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ clearKey: true }),
+      body: JSON.stringify({ id }),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || '清除失败');
-    $('#model-key').value = '';
-    $('#model-key').placeholder = '未配置';
-    $('#model-key-state').textContent = 'API Key 未配置';
-    setSettingsStatus('API Key 已清除。', 'ok');
+    if (!res.ok) throw new Error(data.error || '切换失败');
+    await loadChannels();
+    setSettingsStatus('已切换渠道。点“重连模型”后生效。', 'ok');
   } catch (err) {
-    setSettingsStatus(`清除失败：${err.message}`, 'error');
-  } finally {
-    if (btn) btn.disabled = false;
+    setSettingsStatus(`切换失败：${err.message}`, 'error');
   }
 }
 
@@ -1473,7 +1553,7 @@ async function reconnectModel() {
     }
     if (!ok) throw new Error('等待网关恢复超时，刷新页面重试');
     await loadState();
-    await loadModelSettings();
+    await loadChannels();
     setSettingsStatus('已重连。新配置已生效。', 'ok');
   } catch (err) {
     setSettingsStatus(`重连失败：${err.message}`, 'error');
@@ -1706,8 +1786,9 @@ async function init() {
   $$('#nav .nav-item').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
   $$('#mobile-tabs button').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
   $$('.swatch').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.themeSet)));
-  $('#model-save')?.addEventListener('click', saveModelSettings);
-  $('#model-clear-key')?.addEventListener('click', clearModelKey);
+  $('#channel-add')?.addEventListener('click', () => openChannelEditor());
+  $('#channel-save')?.addEventListener('click', saveChannel);
+  $('#channel-cancel')?.addEventListener('click', closeChannelEditor);
   $('#model-reconnect')?.addEventListener('click', reconnectModel);
 
   const searchInput = $('#search-input');
