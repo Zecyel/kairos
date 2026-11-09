@@ -1219,95 +1219,157 @@ function artifactRow(a, compact) {
   return row;
 }
 
-const ARTIFACT_COLLAPSED_KEY = 'kairos-artifact-collapsed';
-function artifactCollapsed() {
-  try { return new Set(JSON.parse(localStorage.getItem(ARTIFACT_COLLAPSED_KEY) || '[]')) } catch { return new Set() }
+const ARTIFACT_EXPANDED_KEY = 'kairos-artifact-expanded-v2';
+const artifactDirCache = new Map();
+const artifactDirLoading = new Set();
+const artifactDirErrors = new Map();
+let artifactRoots = null;
+let artifactRootsLoading = false;
+
+function artifactExpanded() {
+  try {
+    const raw = localStorage.getItem(ARTIFACT_EXPANDED_KEY);
+    if (raw) return new Set(JSON.parse(raw));
+  } catch { /* ignore */ }
+  return new Set(['artifacts', 'uploads']);
 }
-function saveArtifactCollapsed(set) {
-  try { localStorage.setItem(ARTIFACT_COLLAPSED_KEY, JSON.stringify([...set])) } catch { /* ignore */ }
+function saveArtifactExpanded(set) {
+  try { localStorage.setItem(ARTIFACT_EXPANDED_KEY, JSON.stringify([...set])) } catch { /* ignore */ }
 }
 
-function buildArtifactTree(items) {
-  const root = { path: '', name: '', dirs: [], files: [] };
-  const map = new Map([['', root]]);
-  const ensure = (parts) => {
-    let path = '';
-    let parent = root;
-    for (const part of parts) {
-      path = path ? `${path}/${part}` : part;
-      let node = map.get(path);
-      if (!node) {
-        node = { path, name: part, dirs: [], files: [] };
-        parent.dirs.push(node);
-        map.set(path, node);
-      }
-      parent = node;
-    }
-    return parent;
-  };
-  for (const a of items) {
-    const parts = String(a.path || '').split('/');
-    parts.pop();
-    ensure(parts).files.push(a);
+async function loadArtifactRoots(force = false) {
+  if (artifactRoots && !force) return;
+  if (artifactRootsLoading) return;
+  artifactRootsLoading = true;
+  try {
+    const res = await api('api/artifacts');
+    const data = await res.json();
+    artifactRoots = Array.isArray(data.dirs) ? data.dirs : [];
+    artifactDirErrors.delete('');
+  } catch (err) {
+    artifactDirErrors.set('', err.message);
+  } finally {
+    artifactRootsLoading = false;
+    renderArtifactTree();
   }
-  const sort = (node) => {
-    node.dirs.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
-    node.files.sort((a, b) => (a.updated < b.updated ? 1 : -1));
-    node.dirs.forEach(sort);
-  };
-  sort(root);
-  return root;
 }
 
-function artifactCount(node) {
-  return node.files.length + node.dirs.reduce((sum, d) => sum + artifactCount(d), 0);
+async function loadArtifactDir(path, more = false) {
+  if (artifactDirLoading.has(path)) return;
+  const cache = artifactDirCache.get(path);
+  if (more && cache && !cache.hasMore) return;
+  const offset = more && cache ? cache.files.length : 0;
+  artifactDirLoading.add(path);
+  artifactDirErrors.delete(path);
+  try {
+    const res = await api(`api/artifacts?dir=${encodeURIComponent(path)}&limit=100&offset=${offset}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '加载失败');
+    artifactDirCache.set(path, {
+      dirs: data.dirs || [],
+      files: more && cache ? [...cache.files, ...(data.files || [])] : (data.files || []),
+      total: data.total || 0,
+      hasMore: !!data.hasMore,
+    });
+  } catch (err) {
+    artifactDirErrors.set(path, err.message);
+  } finally {
+    artifactDirLoading.delete(path);
+    renderArtifactTree();
+  }
+}
+
+function renderArtifactTree() {
+  const rows = $('#artifact-rows');
+  if (!rows) return;
+  rows.className = 'rows artifact-tree';
+  if (!artifactRoots) {
+    rows.innerHTML = artifactRootsLoading ? '<div class="tree-loading">加载中…</div>' : '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">还没有产物</span></span></div>';
+    if (artifactDirErrors.has('')) {
+      rows.innerHTML = '<div class="tree-more" id="artifact-root-retry">加载失败，点击重试</div>';
+      $('#artifact-root-retry')?.addEventListener('click', () => loadArtifactRoots(true));
+    } else if (!artifactRootsLoading) {
+      loadArtifactRoots();
+    }
+    return;
+  }
+  rows.innerHTML = '';
+  if (!artifactRoots.length) {
+    rows.innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">还没有产物</span><span class="row-sub">让它做页面、图片或报告后会出现在这里</span></span></div>';
+    return;
+  }
+  const expanded = artifactExpanded();
+
+  const makeFileRow = (a, depth) => {
+    const row = document.createElement('div');
+    row.className = 'tree-row file';
+    row.style.setProperty('--depth', depth);
+    row.title = a.path;
+    row.innerHTML = `<span class="twisty"><span class="leaf-dot"></span></span><span class="name">${esc(a.name)}</span><span class="date">${formatSize(a.size)}</span>`;
+    row.addEventListener('click', () => openArtifact(a));
+    rows.appendChild(row);
+  };
+
+  const makeDir = (node, depth) => {
+    const open = expanded.has(node.path);
+    const row = document.createElement('div');
+    row.className = 'tree-row dir';
+    row.style.setProperty('--depth', depth);
+    row.innerHTML = `<span class="twisty">${open ? '▾' : '▸'}</span><span class="name">${esc(node.name)}/</span><span class="count">${node.count ?? 0}</span>`;
+    row.addEventListener('click', () => {
+      const set = artifactExpanded();
+      if (set.has(node.path)) set.delete(node.path); else set.add(node.path);
+      saveArtifactExpanded(set);
+      if (set.has(node.path) && !artifactDirCache.has(node.path) && !artifactDirLoading.has(node.path)) loadArtifactDir(node.path);
+      renderArtifactTree();
+    });
+    rows.appendChild(row);
+    if (!open) return;
+    const cache = artifactDirCache.get(node.path);
+    if (cache) {
+      for (const child of cache.dirs) makeDir(child, depth + 1);
+      for (const f of cache.files) makeFileRow(f, depth + 1);
+      if (cache.hasMore) {
+        const more = document.createElement('div');
+        more.className = 'tree-more';
+        more.style.setProperty('--depth', depth + 1);
+        more.textContent = `加载更多（还有 ${cache.total - cache.files.length} 个）`;
+        more.addEventListener('click', (e) => { e.stopPropagation(); loadArtifactDir(node.path, true); });
+        rows.appendChild(more);
+      }
+    } else if (artifactDirLoading.has(node.path)) {
+      const loading = document.createElement('div');
+      loading.className = 'tree-loading';
+      loading.style.setProperty('--depth', depth + 1);
+      loading.textContent = '加载中…';
+      rows.appendChild(loading);
+    } else if (artifactDirErrors.has(node.path)) {
+      const failed = document.createElement('div');
+      failed.className = 'tree-more';
+      failed.style.setProperty('--depth', depth + 1);
+      failed.textContent = '加载失败，点击重试';
+      failed.addEventListener('click', (e) => { e.stopPropagation(); loadArtifactDir(node.path); });
+      rows.appendChild(failed);
+    } else {
+      loadArtifactDir(node.path);
+    }
+  };
+
+  for (const root of artifactRoots) makeDir(root, 0);
+}
+
+function refreshArtifactTree() {
+  artifactDirCache.clear();
+  artifactDirErrors.clear();
+  artifactRoots = null;
 }
 
 function renderArtifacts() {
-  const rows = $('#artifact-rows');
-  rows.className = 'rows artifact-tree';
-  rows.innerHTML = '';
-  if (!state.artifacts.length) {
-    rows.innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">还没有产物</span><span class="row-sub">让它做页面、图片或报告后会出现在这里</span></span></div>';
-  } else {
-    const tree = buildArtifactTree(state.artifacts);
-    const collapsed = artifactCollapsed();
-
-    const makeFileRow = (a, depth) => {
-      const row = document.createElement('div');
-      row.className = 'tree-row file';
-      row.style.setProperty('--depth', depth);
-      row.title = a.path;
-      row.innerHTML = `<span class="twisty"><span class="leaf-dot"></span></span><span class="name">${esc(a.name)}</span><span class="date">${formatSize(a.size)}</span>`;
-      row.addEventListener('click', () => openArtifact(a));
-      rows.appendChild(row);
-    };
-
-    const makeDirRow = (node, depth) => {
-      const open = !collapsed.has(node.path);
-      const row = document.createElement('div');
-      row.className = 'tree-row dir';
-      row.style.setProperty('--depth', depth);
-      row.innerHTML = `<span class="twisty">${open ? '▾' : '▸'}</span><span class="name">${esc(node.name)}/</span><span class="count">${artifactCount(node)}</span>`;
-      row.addEventListener('click', () => {
-        const set = artifactCollapsed();
-        if (set.has(node.path)) set.delete(node.path); else set.add(node.path);
-        saveArtifactCollapsed(set);
-        renderArtifacts();
-      });
-      rows.appendChild(row);
-      if (!open) return;
-      for (const child of node.dirs) makeDirRow(child, depth + 1);
-      for (const f of node.files) makeFileRow(f, depth + 1);
-    };
-
-    for (const dir of tree.dirs) makeDirRow(dir, 0);
-    for (const f of tree.files) makeFileRow(f, 0);
-  }
   const panel = $('#panel-artifacts');
   panel.innerHTML = '';
   if (!state.artifacts.length) panel.innerHTML = '<div class="row"><span class="row-main"><span class="row-title" style="color:var(--faint)">空</span></span></div>';
   else for (const a of state.artifacts.slice(0, 3)) panel.appendChild(artifactRow(a, true));
+  renderArtifactTree();
 }
 
 function renderPanelMemory() {
@@ -1353,6 +1415,7 @@ async function uploadArtifactFiles(fileList) {
       body: JSON.stringify({ files: payload }),
     });
     toast(`已上传 ${payload.length} 个文件到 uploads/`);
+    refreshArtifactTree();
     await loadState();
   } catch (err) {
     toast(err.message);

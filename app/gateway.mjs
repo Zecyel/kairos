@@ -412,34 +412,100 @@ function artifactKind(name) {
   return 'file'
 }
 
-function listArtifacts(limit = 200) {
+function artifactEntry(full, rel) {
+  const st = statSync(full)
+  return {
+    path: rel,
+    name: basename(full),
+    kind: artifactKind(basename(full)),
+    size: st.size,
+    updated: new Date(st.mtimeMs).toISOString().slice(0, 10),
+    url: `api/file?path=${encodeURIComponent(rel)}`,
+  }
+}
+
+function countArtifactDir(abs) {
+  let n = 0
+  let entries
+  try { entries = readdirSync(abs, { withFileTypes: true }) } catch { return 0 }
+  for (const e of entries) {
+    if (e.name.startsWith('.')) continue
+    const full = join(abs, e.name)
+    if (e.isDirectory()) n += countArtifactDir(full)
+    else if (e.isFile()) n += 1
+  }
+  return n
+}
+
+function listArtifacts(limit = 12) {
   const out = []
   for (const root of ['artifacts', 'uploads']) {
     const base = join(WORKSPACE, root)
     if (!existsSync(base)) continue
-    const walk = (dir, depth) => {
-      if (depth > 3) return
+    const walk = (dir) => {
       let entries
       try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
       for (const e of entries) {
         if (e.name.startsWith('.')) continue
         const full = join(dir, e.name)
-        if (e.isDirectory()) { walk(full, depth + 1); continue }
+        if (e.isDirectory()) { walk(full); continue }
         if (!e.isFile()) continue
         const rel = relative(WORKSPACE, full).split('\\').join('/')
-        out.push({
-          path: rel,
-          name: e.name,
-          kind: artifactKind(e.name),
-          size: statSync(full).size,
-          updated: new Date(statSync(full).mtimeMs).toISOString().slice(0, 10),
-          url: `api/file?path=${encodeURIComponent(rel)}`,
-        })
+        out.push(artifactEntry(full, rel))
       }
     }
-    walk(base, 0)
+    walk(base)
   }
   return out.sort((a, b) => (a.updated < b.updated ? 1 : -1)).slice(0, limit)
+}
+
+function artifactTotal() {
+  let n = 0
+  for (const root of ['artifacts', 'uploads']) {
+    const base = join(WORKSPACE, root)
+    if (existsSync(base)) n += countArtifactDir(base)
+  }
+  return n
+}
+
+function listArtifactDir(dirRel = '', limit = 100, offset = 0) {
+  const roots = ['artifacts', 'uploads']
+  if (!dirRel) {
+    return {
+      dir: '',
+      dirs: roots
+        .map((name) => {
+          const abs = join(WORKSPACE, name)
+          return existsSync(abs) && statSync(abs).isDirectory() ? { path: name, name, count: countArtifactDir(abs) } : null
+        })
+        .filter(Boolean),
+      files: [],
+      total: 0,
+      hasMore: false,
+    }
+  }
+  const top = dirRel.split('/')[0]
+  if (!roots.includes(top)) return null
+  const root = join(WORKSPACE, top)
+  const abs = resolve(WORKSPACE, dirRel)
+  if (abs === root || !abs.startsWith(root + '/')) return null
+  if (!existsSync(abs) || !statSync(abs).isDirectory()) return null
+  let entries
+  try { entries = readdirSync(abs, { withFileTypes: true }) } catch { return null }
+  const dirs = []
+  const files = []
+  for (const e of entries) {
+    if (e.name.startsWith('.')) continue
+    const full = join(abs, e.name)
+    const rel = `${dirRel}/${e.name}`
+    if (e.isDirectory()) dirs.push({ path: rel, name: e.name, count: countArtifactDir(full) })
+    else if (e.isFile()) files.push(artifactEntry(full, rel))
+  }
+  dirs.sort((a, b) => a.name.localeCompare(b.name, 'zh'))
+  files.sort((a, b) => (a.updated < b.updated ? 1 : -1))
+  const off = Math.max(0, Number(offset) || 0)
+  const n = Math.max(1, Math.min(500, Number(limit) || 100))
+  return { dir: dirRel, dirs, files: files.slice(off, off + n), total: files.length, hasMore: off + n < files.length }
 }
 
 function readTranscriptAll() {
@@ -778,7 +844,7 @@ async function pumpEvents() {
 // ---------- 路由 ----------
 function statePayload() {
   const mem = scanMemory()
-  const artifacts = listArtifacts()
+  const artifacts = listArtifacts(12)
   const skills = listSkills()
   const page = transcriptPage({ limit: 40 })
   const userTotal = readTranscriptAll().filter((e) => e.role === 'user').length
@@ -788,7 +854,7 @@ function statePayload() {
   return {
     name: 'Kairos',
     session: { turns: userTotal, live: !!session.child, busy, busySince: busy ? busySince : null },
-    counts: { memory: mem.files.length, artifacts: artifacts.length, skills: skills.length, tasks: 0 },
+    counts: { memory: mem.files.length, artifacts: artifactTotal(), skills: skills.length, tasks: 0 },
     memory: [],
     recentMemory,
     directories: mem.dirs,
@@ -815,6 +881,16 @@ async function handle(req, res) {
       limit: url.searchParams.get('limit'),
     })
     return json(res, 200, { transcript: page.entries, ...page })
+  }
+
+  if (path === '/api/artifacts') {
+    const result = listArtifactDir(
+      String(url.searchParams.get('dir') || ''),
+      url.searchParams.get('limit'),
+      url.searchParams.get('offset'),
+    )
+    if (!result) return json(res, 404, { error: 'not found' })
+    return json(res, 200, result)
   }
 
   if (path === '/api/memory/list') {
