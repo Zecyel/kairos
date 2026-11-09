@@ -488,7 +488,7 @@ function listArtifactDir(dirRel = '', limit = 100, offset = 0) {
   if (!roots.includes(top)) return null
   const root = join(WORKSPACE, top)
   const abs = resolve(WORKSPACE, dirRel)
-  if (abs === root || !abs.startsWith(root + '/')) return null
+  if (abs !== root && !abs.startsWith(root + '/')) return null
   if (!existsSync(abs) || !statSync(abs).isDirectory()) return null
   let entries
   try { entries = readdirSync(abs, { withFileTypes: true }) } catch { return null }
