@@ -27,6 +27,7 @@ const BOOT_FILE = join(STATE_DIR, 'boot.md')
 const VAULT = process.env.KAIROS_VAULT || '/root/.kairos/vault/secrets.env'
 const MODEL_CONFIG = join(STATE_DIR, 'model-config.json')
 const DSH_BIN = process.env.KAIROS_DSH_BIN || new URL('../node_modules/.bin/dsh', import.meta.url).pathname
+const CANCEL_URL = process.env.KAIROS_CANCEL_URL || 'http://127.0.0.1:4191/cancel'
 function logLine(message) {
   const line = `[${new Date().toISOString()}] ${message}\n`
   try { mkdirSync(STATE_DIR, { recursive: true }); appendFileSync(GATEWAY_LOG, line) } catch { /* ignore */ }
@@ -620,17 +621,13 @@ class SdkSession {
     logLine(`SDK session started id=${this.sessionId} model=${modelConfig.model} baseURL=${modelConfig.baseURL} maxTokens=${MAX_TOKENS}`)
   }
 
-  interrupt() {
-    const child = this.child
-    if (!child) return false
-    logLine(`interrupt requested child=${child.pid}`)
-    try { spawnSync('pkill', ['-TERM', '-P', String(child.pid)]) } catch { /* ignore */ }
-    try { child.kill('SIGTERM') } catch { /* ignore */ }
-    setTimeout(() => {
-      try { spawnSync('pkill', ['-KILL', '-P', String(child.pid)]) } catch { /* ignore */ }
-      if (this.child === child) { try { child.kill('SIGKILL') } catch { /* ignore */ } }
-    }, 1500)
-    return true
+  async cancel() {
+    try {
+      const res = await fetch(CANCEL_URL, { method: 'POST', signal: AbortSignal.timeout(2000) })
+      return res.ok
+    } catch {
+      return false
+    }
   }
 
   request(method, params, timeoutMs = 300000) {
@@ -1013,9 +1010,13 @@ async function handle(req, res) {
   if (path === '/api/interrupt' && req.method === 'POST') {
     if (!busy) return json(res, 200, { ok: true, idle: true })
     interruptRequested = true
-    const killed = session.interrupt()
-    logLine(`interrupt requested busy=${busy} killed=${killed}`)
-    return json(res, 202, { ok: true, interrupted: killed })
+    const cancelled = await session.cancel()
+    logLine(`interrupt requested busy=${busy} cancelled=${cancelled}`)
+    if (!cancelled) {
+      interruptRequested = false
+      return json(res, 503, { error: '取消插件不可用，当前 turn 未被中断' })
+    }
+    return json(res, 202, { ok: true, interrupted: true })
   }
 
   if (path === '/api/turn' && req.method === 'POST') {
@@ -1106,8 +1107,12 @@ async function handle(req, res) {
           throw err
         }
       }
-      let retries = 0
-      while (!r.text && r.endReason === 'max-tokens' && retries < 2) {
+      if (interruptRequested) {
+        appendTranscript({ ts: new Date().toISOString(), role: 'system', text: '（已打断）' })
+        write({ type: 'interrupted', message: '已打断' })
+      } else {
+        let retries = 0
+        while (!r.text && r.endReason === 'max-tokens' && retries < 2) {
         retries += 1
         logLine(`turn hit max-tokens (maxTokens=${MAX_TOKENS}), auto-continue ${retries}`)
         write({ type: 'status', message: `输出达到上限，自动续写（${retries}）` })
@@ -1118,10 +1123,11 @@ async function handle(req, res) {
       } else if (!r.text && r.endReason && r.endReason !== 'completed') {
         r.text = `（这一轮没有产出：${r.endReason}）`
       }
-      logLine(`turn done endReason=${r.endReason || 'unknown'} textLen=${(r.text || '').length} ms=${Date.now() - t0} usage=${JSON.stringify(r.usage || {})}`)
-      write({ type: 'text', delta: r.text })
-      appendTranscript({ ts: new Date().toISOString(), role: 'kairos', text: r.text })
-      write({ type: 'done', ms: Date.now() - t0, usage: r.usage || null })
+        logLine(`turn done endReason=${r.endReason || 'unknown'} textLen=${(r.text || '').length} ms=${Date.now() - t0} usage=${JSON.stringify(r.usage || {})}`)
+        write({ type: 'text', delta: r.text })
+        appendTranscript({ ts: new Date().toISOString(), role: 'kairos', text: r.text })
+        write({ type: 'done', ms: Date.now() - t0, usage: r.usage || null })
+      }
     } catch (err) {
       if (interruptRequested) {
         logLine('turn interrupted by user')
