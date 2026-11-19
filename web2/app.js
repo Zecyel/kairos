@@ -108,14 +108,33 @@ function markdown(src, baseDir = '') {
     }
 
     // 表格
+    const cellHtmlFor = (aligns, tag, text, idx) => {
+      const a = aligns[idx] ? ` style="text-align:${aligns[idx]}"` : '';
+      return `<${tag}${a}>${inline(text)}</${tag}>`;
+    };
+    // 没有表头的表格：第一行就是 |---|---|
+    if (isTableSep(t) && i + 1 < lines.length) {
+      const aligns = splitRow(t).map(alignOf);
+      let rows = '';
+      let j = i + 1;
+      while (j < lines.length && lines[j].includes('|') && lines[j].trim() !== '') {
+        const cells = splitRow(lines[j]);
+        if (!cells.some((c) => c !== '')) break;
+        rows += '<tr>' + cells.map((c, k) => cellHtmlFor(aligns, 'td', c, k)).join('') + '</tr>';
+        j++;
+      }
+      if (rows) {
+        flush();
+        out.push(`<div class="table-wrap"><table><tbody>${rows}</tbody></table></div>`);
+        i = j - 1;
+        continue;
+      }
+    }
     if (t.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
       flush();
       const head = splitRow(raw);
       const aligns = splitRow(lines[i + 1]).map(alignOf);
-      const cellHtml = (tag, text, idx) => {
-        const a = aligns[idx] ? ` style="text-align:${aligns[idx]}"` : '';
-        return `<${tag}${a}>${inline(text)}</${tag}>`;
-      };
+      const cellHtml = (tag, text, idx) => cellHtmlFor(aligns, tag, text, idx);
       let rows = '';
       let j = i + 2;
       while (j < lines.length && lines[j].includes('|') && lines[j].trim() !== '') {
@@ -124,7 +143,9 @@ function markdown(src, baseDir = '') {
         rows += '<tr>' + cells.map((c, k) => cellHtml('td', c, k)).join('') + '</tr>';
         j++;
       }
-      out.push(`<div class="table-wrap"><table><thead><tr>${head.map((c, k) => cellHtml('th', c, k)).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`);
+      const hasHeader = head.some((c) => c !== '');
+      const headHtml = hasHeader ? `<thead><tr>${head.map((c, k) => cellHtml('th', c, k)).join('')}</tr></thead>` : '';
+      out.push(`<div class="table-wrap"><table>${headHtml}<tbody>${rows}</tbody></table></div>`);
       i = j - 1;
       continue;
     }
@@ -883,9 +904,31 @@ async function loadState() {
   if (note) note.textContent = `会话 ${state.session?.turns || 0} 轮 · 记忆 ${memCount} 条`;
   const st = $('#stat-turns'); if (st) st.textContent = `${state.session?.turns || 0} 轮`;
   const sm = $('#stat-memory'); if (sm) sm.textContent = `${memCount} 条`;
+  const tt = $('#topbar-turns'); if (tt) tt.textContent = String(state.session?.turns || 0);
+  const tm = $('#topbar-memory'); if (tm) tm.textContent = String(memCount);
 }
 
 /* ---------------- 发送 ---------------- */
+
+let refreshing = false;
+
+async function refreshStateNow() {
+  if (refreshing) return;
+  refreshing = true;
+  const btn = $('#refresh-state');
+  if (btn) { btn.disabled = true; btn.classList.add('refreshing'); }
+  try {
+    lastKey = '';
+    await loadState();
+    renderMessages(true);
+    toast('已刷新');
+  } catch (err) {
+    toast(`刷新失败：${err.message}`);
+  } finally {
+    refreshing = false;
+    if (btn) { btn.disabled = false; btn.classList.remove('refreshing'); }
+  }
+}
 
 let interrupting = false;
 
@@ -1977,6 +2020,7 @@ async function init() {
   });
 
   $('#interrupt').addEventListener('click', interruptCurrent);
+  $('#refresh-state').addEventListener('click', refreshStateNow);
 
   $('#artifact-upload').addEventListener('click', () => $('#artifact-file-input').click());
   $('#artifact-file-input').addEventListener('change', (e) => {
