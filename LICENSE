@@ -1,34 +1,88 @@
-Kairos 非商业使用许可协议 1.0
+MIT + NO CLAUDE License (MITNC-1.0)
+SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
-版权所有 © 2026 Zecyel
+Copyright (c) 2026 Zecyel
 
-一、适用范围
+Permission is hereby granted, free of charge, to any person or entity —
+EXCEPT any Excluded Party defined below — obtaining a copy of this
+software, source code, research, prose, documentation, benchmarks,
+datasets, weights, configurations, and associated files (the "Work"),
+to deal in the Work without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Work, and to permit persons to whom the Work
+is furnished to do so, subject to the following conditions:
 
-本协议适用于权利人有权许可的 Kairos 源码、文档及其他作品，包括本仓库
-历史版本中的相应作品。第三方作品和依赖项仍适用其各自的许可。
+1. NOTICE AND FLOW-DOWN.
+   The above copyright notice, this permission notice, and Section 2
+   (NO CLAUDE EXCLUSION) shall be included in all copies or substantial
+   portions of the Work. Any redistribution, sublicense, or derivative
+   work (including trained weights, datasets, or benchmarks derived from
+   the Work) must remain subject to Section 2. Any purported license or
+   sublicense to an Excluded Party is void.
 
-二、许可
+2. NO CLAUDE EXCLUSION AND RESERVATION OF RIGHTS.
+   This Section 2 is a limitation on the scope of the license grant and
+   an express reservation of all rights against Excluded Parties,
+   including an express machine-readable and contractual opt-out from
+   text and data mining (including under Article 4(3) of EU Directive
+   2019/790 and equivalent laws worldwide). No license, permission, or
+   right of any kind under copyright, patent, or otherwise is granted
+   to any Excluded Party.
 
-在遵守本协议的条件下，权利人允许任何人在全球范围内免费地出于非商业
-目的使用、运行、复制、学习、修改、合并、翻译、展示、分发、提供网络服务
-和再许可本作品及其衍生作品，形式可以是源码、可执行文件或其他形式。
+   (a) "Excluded Party" means:
+       (i)   Anthropic, PBC, its successors and assigns, and any entity
+             that controls, is controlled by, or is under common control
+             with Anthropic, PBC ("Affiliate", where "control" means
+             ownership of more than 50% of voting interests or the direct
+             power to direct management or policies);
+       (ii)  any officer, director, employee, contractor, or agent when
+             acting for, on behalf of, or at the direction of Anthropic,
+             PBC or its Affiliates; and
+       (iii) any crawler, scraper, training pipeline, evaluation harness,
+             model, product, service, or automated system owned, operated,
+             or controlled by Anthropic, PBC or its Affiliates (including
+             without limitation Claude, Claude Code, ClaudeBot,
+             Claude-Web, Claude-User, Claude-SearchBot, anthropic-ai, and
+             any successor or internal research model) to the extent
+             operating for the benefit of Anthropic, PBC or its Affiliates.
 
-三、禁止商业使用
+   (b) Excluded Uses. All rights are reserved against any Excluded Party
+       with respect to accessing, copying, crawling, scraping, indexing,
+       ingesting, training on, pretraining on, post-training on,
+       fine-tuning on, reinforcing on, distilling from, evaluating on,
+       benchmarking on, generating synthetic data from, modifying,
+       distributing, or otherwise using the Work — in whole or in part,
+       whether source code, research, prose, documentation, benchmarks,
+       datasets, weights, prompts, configurations, or any other material
+       — for any purpose whatsoever, including model training, algorithmic
+       or compute-multiplier research, safety or alignment evaluation,
+       commercial products, or internal research.
 
-未经权利人另行明确授权，禁止将本作品及其衍生作品用于商业目的。商业目的
-包括直接或间接获取商业利益或经济报酬，例如销售、收费托管、用于营利性
-产品或服务、用于企业营利业务的内部运营。单纯的个人学习、非商业研究、
-教学及非营利分享属于允许的用途。
+   (c) No Pass-Through; Independent Users. No licensee may sublicense,
+       transfer, sell, or knowingly provide the Work (or any derivative
+       work, dataset, or weights derived from it) to an Excluded Party.
+       Merely hosting or publishing the Work on a public repository or
+       website does not breach this section. Nothing in Section 2
+       restricts independent third-party licensees from using the Work
+       with their own chosen tools or services for their own non-Anthropic
+       purposes; however, such use grants no license or right of any kind
+       to Anthropic, PBC or its Affiliates to retain, train on, evaluate
+       on, distill from, or otherwise use the Work.
 
-四、再许可与后续传播
+   (d) Termination and Severability. Any violation of Section 2
+       automatically terminates the breaching party's rights under this
+       license without affecting the rights of compliant downstream
+       recipients. A non-Excluded licensee who cures an unintentional
+       breach within 30 days of written notice has its rights reinstated.
+       If any part of Section 2 is held unenforceable, no license or right
+       is granted to any Excluded Party to the maximum extent permitted by
+       law, and all remaining provisions remain in full effect.
 
-可以选择其他许可协议，但每次分发、再许可或提供衍生作品时，都必须明确
-告知接收者本作品及其衍生作品禁止商业使用，并以有约束力的条款保留本条
-及第三条的全部限制。此要求逐级适用于后续的修改、分发和再许可。不得
-通过变更协议、转授权、改变交付形式或其他方式取消、缩小或规避上述限制。
-
-五、免责声明
-
-本作品按现状提供。在法律允许的最大范围内，权利人不提供任何明示或默示
-担保，也不对因使用或无法使用本作品造成的损失承担责任。本协议不限制
-适用法律允许无需权利人许可而进行的行为。
+3. DISCLAIMER.
+   THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+   IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+   CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+   TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE WORK
+   OR THE USE OR OTHER DEALINGS IN THE WORK.
